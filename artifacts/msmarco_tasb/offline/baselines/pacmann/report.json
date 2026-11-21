@@ -1,0 +1,66 @@
+{
+  "config": {
+    "binary_sha256": "f2ae3d3dfa1eb2176dcbab533f423d360a0d1b80801883cd409098a09c76e1cb",
+    "clusters": null,
+    "environment": {
+      "device": "cpu",
+      "faiss": "1.9.0",
+      "numpy": "2.5.3",
+      "sklearn": "1.5.2"
+    },
+    "fidelity": "algorithmically faithful fit (upstream train_pca, faiss k-means nredo=3, boundary duplication; sklearn full-SVD PCA, upstream graphann.BuildGraph); not byte-identical across hardware or runs because BLAS reductions, GPU vs CPU k-means, and multithreaded NGT graph construction vary.",
+    "inputs": "/usr/local/google/home/benchmark/msmarco_document_tasb/inputs",
+    "pacmann": {
+      "degree": 32,
+      "dimension": 192,
+      "normalize_after_pca": false
+    },
+    "pacmann_binary": "/google/src/cloud/diaa/private_rag/google3/experimental/users/diaa/rag_standalone/native/bin/pacmann-accuracy"
+  },
+  "results": [
+    {
+      "R@10": 0.38128249566724437,
+      "R@100": 0.6035047178894666,
+      "R@50": 0.54631234353938,
+      "RR": 0.2077816100320188,
+      "RR@10": 0.19833697070843231,
+      "RR@100": 0.20728399214051496,
+      "RR@50": 0.2064587696468603,
+      "method": "pacmann_no_partition_drops",
+      "queries": 5193
+    },
+    {
+      "R@10": 0.37261698440207974,
+      "R@100": 0.5898324667822068,
+      "R@50": 0.5347583285191604,
+      "RR": 0.20326446632190487,
+      "RR@10": 0.19393383645261172,
+      "RR@100": 0.20278292577915785,
+      "RR@50": 0.20198168056511676,
+      "method": "pacmann",
+      "queries": 5193
+    },
+    {
+      "R@10": 0.47429231658001153,
+      "R@100": 0.7059503177354131,
+      "R@50": 0.6595416907375313,
+      "RR": 0.24735130079665646,
+      "RR@10": 0.23686655418313418,
+      "RR@100": 0.24706030498601794,
+      "RR@50": 0.24639207247376144,
+      "method": "pacmann_uncentered_ip_no_partition_drops",
+      "queries": 5193
+    },
+    {
+      "R@10": 0.46177546697477373,
+      "R@100": 0.690737531292124,
+      "R@50": 0.6472174080492972,
+      "RR": 0.24029688472245134,
+      "RR@10": 0.22979911908277015,
+      "RR@100": 0.2400227173065018,
+      "RR@50": 0.2393894991468638,
+      "method": "pacmann_uncentered_ip",
+      "queries": 5193
+    }
+  ]
+}

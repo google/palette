@@ -1,0 +1,20 @@
+{
+  "communication": "measured",
+  "config": {
+    "dtype": "fp32",
+    "opq_dim": null,
+    "steps": 40
+  },
+  "geometry": {
+    "budget_bytes": 4194304,
+    "dimension": 128,
+    "documents": 100000000,
+    "dtype": "fp32"
+  },
+  "host_snapshot": {
+    "cpu_model": "AMD EPYC 9B45"
+  },
+  "profile": "loopback",
+  "system": "pacmann",
+  "threads": 1
+}

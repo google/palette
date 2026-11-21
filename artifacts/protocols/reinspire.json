@@ -1,0 +1,35 @@
+{
+  "centered_words": true,
+  "configurations": 2538,
+  "degree": 2048,
+  "estimated_max_query_failure_log2": -42.29658863769667,
+  "failure_analysis": "Noise-model estimate with independent uniform rounding and gadget digits; not an unconditional failure guarantee.",
+  "input_sha256": {
+    "msmarco_tasb/offline/payload/payload.csv": "bd887e4d7901a1e35332e88e6661ca875e25cf960a81eede959ae2804e5ccb4b",
+    "msmarco_tasb/palette2/offline/palette2_payload.csv": "1e75860e9bfa01f3d294f3f2630a3ab5fc548c5de1caeca479e90941b16c011f",
+    "sift100m_k100/offline/payload/payload.csv": "e56b94ebe0708812c003a7ff74d4fdfa50d77cb3eb562285ec6a2ba8540f3f9a",
+    "sift100m_k100/palette2/offline/palette2_payload.csv": "e8731f8f41a7c446744f5bb18030cb1eed403a2fabd5d67e370696bc63050246",
+    "sift10m_k100/offline/payload/payload.csv": "45a0f6130d714c8540f4e88846d795ed3d2a8f318497af5e1651d7447f8cb9cc",
+    "sift10m_k100/palette2/offline/palette2_payload.csv": "76ef372e9fb7a6037e04f8f0e6b9b611fc7c02ea683bd2064e82e4723a554fd1",
+    "sift1m_k100/offline/payload/payload.csv": "27e395c59c8198251feaf3a33267bb64255f2b56ceae28e17b4ea964e32b057e",
+    "sift1m_k100/palette2/offline/palette2_payload.csv": "2f55b72d84b620bef0a15afce5cf9d769f373a69823c7bcdb83af3e8ba887208"
+  },
+  "key_bytes": 53248,
+  "main_modulus_bits": 52,
+  "packing_digit_bits": 17,
+  "packing_digits": 2,
+  "plaintext_bits": 16,
+  "profile_id": "centered-g17-q40_42-a25_26-b18-v1",
+  "query_bits": [
+    40,
+    42
+  ],
+  "query_threshold_rows": 4096,
+  "response_body_bits": 18,
+  "response_mask_bits": [
+    25,
+    26
+  ],
+  "response_mask_threshold_rows": 32768,
+  "target_query_failure_log2": -40
+}

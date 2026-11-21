@@ -1,0 +1,72 @@
+{
+  "communication": "reinspire",
+  "config": {
+    "b1": 16,
+    "b2": 32,
+    "bc": 32,
+    "coloring": "localsearch",
+    "dtype": "int8",
+    "encoder": "msmarco-distilbert-base-tas-b",
+    "h1": 823,
+    "h2": 128,
+    "k1": 243269,
+    "k2": 1562500,
+    "kmeans_train_size": 10000000,
+    "metric": "l2",
+    "n_bits": 8,
+    "normalize": false,
+    "opq_dim": 128,
+    "p1": 275,
+    "p2": 221,
+    "seed": 0,
+    "train_size": 10000000
+  },
+  "geometry": {
+    "alpha_1": 16.0,
+    "alpha_2": 2.0,
+    "alpha_hat_1": 16.003594225204537,
+    "alpha_hat_2": 2.0002636626205055,
+    "budget_mib": 8.0,
+    "dataset": "sift100m_k100",
+    "dimension": 128,
+    "documents": 100000000,
+    "index_digest": "0b361bd058773294",
+    "kappa": null,
+    "kappa_hat": 6.422930994084737,
+    "mem_available_bytes": 750260277248,
+    "palette2": {
+      "b1": 16,
+      "b2": 32,
+      "bc": 32,
+      "coloring": "localsearch",
+      "dtype": "int8",
+      "encoder": "msmarco-distilbert-base-tas-b",
+      "h1": 823,
+      "h2": 128,
+      "k1": 243269,
+      "k2": 1562500,
+      "kmeans_train_size": 10000000,
+      "metric": "l2",
+      "n_bits": 8,
+      "normalize": false,
+      "opq_dim": 128,
+      "p1": 275,
+      "p2": 221,
+      "seed": 0,
+      "train_size": 10000000
+    },
+    "rho": 2.0,
+    "rho_2": 2.0,
+    "server_ram_estimate": {
+      "hop1_bytes": 49476573439,
+      "hop2_bytes": 23491235012,
+      "total_bytes": 72967808451
+    }
+  },
+  "host_snapshot": {
+    "cpu_model": "AMD EPYC 9B45"
+  },
+  "profile": "loopback",
+  "system": "pal2-inspire",
+  "threads": 32
+}

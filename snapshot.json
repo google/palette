@@ -1,0 +1,18 @@
+{
+  "datasets": [
+    "msmarco_tasb",
+    "sift1m_k100",
+    "sift10m_k100",
+    "sift100m_k100"
+  ],
+  "format": "palette-analysis-v1",
+  "latency": "Measured processing time plus dependent-round RTTs and online transmission time.",
+  "protocol": "artifacts/protocols/reinspire.json",
+  "timing_runs": {
+    "amora": 49,
+    "pacmann": 10,
+    "pal-inspire": 645,
+    "pal2-inspire": 2353,
+    "tiptoe": 1
+  }
+}

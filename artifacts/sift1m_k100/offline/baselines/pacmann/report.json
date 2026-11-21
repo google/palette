@@ -1,0 +1,69 @@
+{
+  "config": {
+    "binary_sha256": "f2ae3d3dfa1eb2176dcbab533f423d360a0d1b80801883cd409098a09c76e1cb",
+    "clusters": null,
+    "environment": {
+      "device": "cpu",
+      "faiss": "1.9.0",
+      "numpy": "2.5.3",
+      "sklearn": "1.5.2"
+    },
+    "fidelity": "algorithmically faithful fit (upstream train_pca, faiss k-means nredo=3, boundary duplication; sklearn full-SVD PCA, upstream graphann.BuildGraph); not byte-identical across hardware or runs because BLAS reductions, GPU vs CPU k-means, and multithreaded NGT graph construction vary.",
+    "inputs": "/usr/local/google/home/benchmark/texmex_k100/sift1m_k100/inputs",
+    "pacmann": {
+      "degree": 32,
+      "dimension": 128,
+      "normalize_after_pca": false,
+      "pca": false
+    },
+    "pacmann_binary": "/usr/local/google/home/benchmark/palette_fresh_clone/native/bin/pacmann-accuracy"
+  },
+  "results": [
+    {
+      "R@10": 0.93295,
+      "R@100": 0.793028,
+      "R@50": 0.8585459999999999,
+      "RR": 0.96115,
+      "RR@10": 0.96115,
+      "RR@100": 0.96115,
+      "RR@50": 0.96115,
+      "method": "pacmann_h16_no_partition_drops",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.89697,
+      "R@100": 0.723171,
+      "R@50": 0.799866,
+      "RR": 0.9405,
+      "RR@10": 0.9405,
+      "RR@100": 0.9405,
+      "RR@50": 0.9405,
+      "method": "pacmann_h16",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.9538200000000001,
+      "R@100": 0.84154,
+      "R@50": 0.89571,
+      "RR": 0.9717,
+      "RR@10": 0.9717,
+      "RR@100": 0.9717,
+      "RR@50": 0.9717,
+      "method": "pacmann_no_partition_drops",
+      "qrels_k": 100,
+      "queries": 10000
+    },
+    {
+      "R@10": 0.9268,
+      "R@100": 0.7806109999999999,
+      "R@50": 0.8470039999999999,
+      "RR": 0.95895,
+      "RR@10": 0.95895,
+      "RR@100": 0.95895,
+      "RR@50": 0.95895,
+      "method": "pacmann",
+      "qrels_k": 100,
+      "queries": 10000
+    }
+  ]
+}

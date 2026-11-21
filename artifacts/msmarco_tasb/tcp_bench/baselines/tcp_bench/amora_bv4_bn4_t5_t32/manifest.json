@@ -1,0 +1,24 @@
+{
+  "communication": "measured",
+  "config": {
+    "bn": 4,
+    "bv": 4,
+    "dtype": "fp32",
+    "iterations": 5,
+    "n_clusters": 64,
+    "opq_dim": null
+  },
+  "geometry": {
+    "budget_bytes": 4194304,
+    "dimension": 768,
+    "documents": 3213835,
+    "dtype": "fp32",
+    "k": 64
+  },
+  "host_snapshot": {
+    "cpu_model": "AMD EPYC 9B45"
+  },
+  "profile": "loopback",
+  "system": "amora",
+  "threads": 32
+}

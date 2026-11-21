@@ -1,0 +1,48 @@
+{
+  "budgets": [
+    32
+  ],
+  "dimension": 768,
+  "documents": 3213835,
+  "experiment": "exhaustive_representation",
+  "metric": "ip",
+  "queries": 5193,
+  "representations": [
+    "pq",
+    "opq"
+  ],
+  "rows": [
+    {
+      "R@10": 0.27768149431927597,
+      "R@100": 0.5497785480454458,
+      "R@50": 0.46370113614481034,
+      "RR": 0.14029318029205898,
+      "RR@10": 0.13009125532233567,
+      "RR@100": 0.14029318029205898,
+      "RR@50": 0.139033175822837,
+      "bits_per_dim": 0.3333333333333333,
+      "bytes_per_row": 32,
+      "client_state_bytes": 199808,
+      "dense_top_k_overlap": null,
+      "dtype": "int8",
+      "representation": "pq",
+      "requested_budget_bytes": 32
+    },
+    {
+      "R@10": 0.5116502984787213,
+      "R@100": 0.8022337762372425,
+      "R@50": 0.7383015597920277,
+      "RR": 0.26219960969919326,
+      "RR@10": 0.24956359140356857,
+      "RR@100": 0.26219960969919326,
+      "RR@50": 0.26125923005339463,
+      "bits_per_dim": 0.3333333333333333,
+      "bytes_per_row": 32,
+      "client_state_bytes": 396416,
+      "dense_top_k_overlap": null,
+      "dtype": "int8",
+      "representation": "opq",
+      "requested_budget_bytes": 32
+    }
+  ]
+}

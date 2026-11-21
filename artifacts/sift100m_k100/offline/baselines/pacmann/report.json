@@ -1,0 +1,133 @@
+{
+  "config": {
+    "binary_sha256": "e7294e0a9552fbb1de908eb2d4eb1c7fefe7fcfc64423c325846fc7f4fa3f90d",
+    "clusters": null,
+    "environment": {
+      "device": "cpu",
+      "faiss": "1.9.0",
+      "numpy": "2.5.3",
+      "sklearn": "1.5.2"
+    },
+    "fidelity": "algorithmically faithful fit (upstream train_pca, faiss k-means nredo=3, boundary duplication; sklearn full-SVD PCA, upstream graphann.BuildGraph); not byte-identical across hardware or runs because BLAS reductions, GPU vs CPU k-means, and multithreaded NGT graph construction vary.",
+    "inputs": "/u1/a2diaa/texmex_k100/sift100m_k100/inputs",
+    "pacmann": {
+      "degree": 32,
+      "dimension": 128,
+      "normalize_after_pca": false,
+      "pca": false
+    },
+    "pacmann_binary": "/u1/a2diaa/palette/native/bin/pacmann-accuracy"
+  },
+  "results": [
+    {
+      "R@10": 0.8608600000000001,
+      "R@100": 0.72431,
+      "R@50": 0.7799560000000001,
+      "RR": 0.91195,
+      "RR@10": 0.91195,
+      "RR@100": 0.91195,
+      "RR@50": 0.91195,
+      "method": "pacmann_h24_no_partition_drops",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.832,
+      "R@100": 0.683433,
+      "R@50": 0.742572,
+      "RR": 0.8893,
+      "RR@10": 0.8893,
+      "RR@100": 0.8893,
+      "RR@50": 0.8893,
+      "method": "pacmann_h24",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.88266,
+      "R@100": 0.758337,
+      "R@50": 0.809964,
+      "RR": 0.92805,
+      "RR@10": 0.92805,
+      "RR@100": 0.92805,
+      "RR@50": 0.92805,
+      "method": "pacmann_h28_no_partition_drops",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.85626,
+      "R@100": 0.7192529999999999,
+      "R@50": 0.774796,
+      "RR": 0.9084,
+      "RR@10": 0.9084,
+      "RR@100": 0.9084,
+      "RR@50": 0.9084,
+      "method": "pacmann_h28",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.89915,
+      "R@100": 0.785456,
+      "R@50": 0.8333379999999999,
+      "RR": 0.94225,
+      "RR@10": 0.94225,
+      "RR@100": 0.94225,
+      "RR@50": 0.94225,
+      "method": "pacmann_h32_no_partition_drops",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.87524,
+      "R@100": 0.748479,
+      "R@50": 0.800554,
+      "RR": 0.92305,
+      "RR@10": 0.92305,
+      "RR@100": 0.92305,
+      "RR@50": 0.92305,
+      "method": "pacmann_h32",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.9116200000000001,
+      "R@100": 0.807283,
+      "R@50": 0.8515360000000001,
+      "RR": 0.95195,
+      "RR@10": 0.95195,
+      "RR@100": 0.95195,
+      "RR@50": 0.95195,
+      "method": "pacmann_h36_no_partition_drops",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.89086,
+      "R@100": 0.772489,
+      "R@50": 0.8213360000000001,
+      "RR": 0.9356,
+      "RR@10": 0.9356,
+      "RR@100": 0.9356,
+      "RR@50": 0.9356,
+      "method": "pacmann_h36",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.9225,
+      "R@100": 0.825377,
+      "R@50": 0.86659,
+      "RR": 0.95855,
+      "RR@10": 0.95855,
+      "RR@100": 0.95855,
+      "RR@50": 0.95855,
+      "method": "pacmann_h40_no_partition_drops",
+      "queries": 10000
+    },
+    {
+      "R@10": 0.9034700000000001,
+      "R@100": 0.79262,
+      "R@50": 0.838642,
+      "RR": 0.9444,
+      "RR@10": 0.9444,
+      "RR@100": 0.9444,
+      "RR@50": 0.9444,
+      "method": "pacmann_h40",
+      "queries": 10000
+    }
+  ]
+}

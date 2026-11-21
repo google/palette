@@ -1,0 +1,12 @@
+{
+  "cache_hit_percent": 43.3,
+  "centered_exact": 24.24,
+  "ip_exact": 28.48,
+  "prefix_dense": 37.17,
+  "provenance": "Historical values transcribed from sections/appendix_pacmann.tex at paper HEAD 84d20cd; original explanation refers to rag_standalone/docs/pacmann_reproduction.md. These are preserved reported/earlier-run results, not newly recovered raw runs.",
+  "reported_exact": 31.37,
+  "reported_graph": 26.62,
+  "token_exact": 26.77,
+  "token_graph": 21.71,
+  "uncached_queries": 1088
+}

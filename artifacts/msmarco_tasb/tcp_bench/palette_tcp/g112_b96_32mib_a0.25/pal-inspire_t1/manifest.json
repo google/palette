@@ -1,0 +1,37 @@
+{
+  "communication": "reinspire",
+  "config": {
+    "coloring": "localsearch",
+    "dtype": "int8",
+    "encoder": "msmarco-distilbert-base-tas-b",
+    "m_subvectors": 96,
+    "max_cluster_size": 19,
+    "metric": "ip",
+    "n_bits": 8,
+    "n_clusters": 338344,
+    "n_probe": 33,
+    "normalize": false,
+    "num_colors": 33,
+    "opq_dim": 384,
+    "seed": 0,
+    "train_size": 1000000
+  },
+  "geometry": {
+    "alpha": 0.25,
+    "alpha_hat": 0.24730947468349818,
+    "budget_bytes": 33554432,
+    "bytes_per_doc": 96,
+    "dimension": 768,
+    "documents": 3213835,
+    "h": 19,
+    "k": 338344,
+    "p": 33,
+    "rho": 2.0
+  },
+  "host_snapshot": {
+    "cpu_model": "AMD EPYC 9B45"
+  },
+  "profile": "loopback",
+  "system": "pal-inspire",
+  "threads": 1
+}
