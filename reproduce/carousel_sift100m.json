@@ -1,0 +1,28 @@
+{
+  "citation": "sohaib2026carousel",
+  "url": "https://arxiv.org/abs/2611.10622",
+  "pdf_sha256": "0c8abdc52b17b9162bfa86b3af62748b1d01cdf44f656fbd088b55c1fda4a079",
+  "source": "Tables 3 and 4, SIFT column, and Section 4.2 of arXiv:2611.10622v1",
+  "upload_mb": 5.24,
+  "download_mb": 12.58,
+  "evaluation_keys_mb": 31.46,
+  "points": [
+    {
+      "projected_dim": 128,
+      "accuracy": 97.85,
+      "client_query_ms": 23.31,
+      "server_ms": 3735,
+      "client_post_ms": 12.01
+    }
+  ],
+  "timing": {
+    "statistic": "mean",
+    "queries": 1000,
+    "mode": "recomputed diagonals",
+    "server_hardware": "NVIDIA RTX 5090 GPU (32 GB)",
+    "client_hardware": "AMD Ryzen 9950X3D, one CPU core",
+    "online_rounds": 1
+  },
+  "retained_client_state_bytes": 0,
+  "state_accounting": "SIFT uses native dimensions; fresh per-query keys are working state."
+}

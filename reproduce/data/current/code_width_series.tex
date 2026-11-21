@@ -1,0 +1,8 @@
+\addplot[black!18,line width=3pt,mark=none] table[col sep=comma,x=payload_mib,y=accuracy] {data/current/code_width_frontier.csv};
+\addlegendentry{Frontier}
+\addplot[code48] table[col sep=comma,x=payload_mib,y=accuracy] {data/current/code_width_b48.csv};
+\addlegendentry{OPQ $48$~B}
+\addplot[code96] table[col sep=comma,x=payload_mib,y=accuracy] {data/current/code_width_b96.csv};
+\addlegendentry{OPQ $96$~B}
+\addplot[code192] table[col sep=comma,x=payload_mib,y=accuracy] {data/current/code_width_b192.csv};
+\addlegendentry{OPQ $192$~B}

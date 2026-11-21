@@ -1,0 +1,14 @@
+\nextgroupplot[title={SIFT1M: 0.25 MiB},legend to name=scalefrontlegend,legend columns=2]
+\addplot[sys palette] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/corpus_0_palette.csv};
+\addlegendentry{\systemname{}}
+\addplot[sys palette2] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/corpus_0_palette2.csv};
+\addlegendentry{\systemnametwo{}}
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[title={SIFT10M: 1 MiB}]
+\addplot[sys palette] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/corpus_1_palette.csv};
+\addplot[sys palette2] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/corpus_1_palette2.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[title={SIFT100M: 16 MiB}]
+\addplot[sys palette] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/corpus_2_palette.csv};
+\addplot[sys palette2] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/corpus_2_palette2.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);

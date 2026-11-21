@@ -1,0 +1,8 @@
+\nextgroupplot[title={(a) Vary second-round probes},xlabel={Payload (MiB/query)},ylabel={MRR@100 (\%)},xtick={0.3,0.5,1,2},xticklabels={0.3,0.5,1,2},enlarge x limits=0.10]
+\addplot[palBlue,mark=*] table[col sep=comma,x=payload_mib,y=accuracy] {data/current/palette2_probes_0.csv};
+\addlegendentry{$\candidatefactor_1=4$}
+\addplot[palGreen,mark=square*] table[col sep=comma,x=payload_mib,y=accuracy] {data/current/palette2_probes_1.csv};
+\addlegendentry{$\candidatefactor_1=8$}
+\addplot[palOrange,mark=diamond*,mark size=1.75pt] table[col sep=comma,x=payload_mib,y=accuracy] {data/current/palette2_probes_2.csv};
+\addlegendentry{$\candidatefactor_1=16$}
+\draw[better arrow] (rel axis cs:0.32,0.68) -- node[better label] {better} (rel axis cs:0.10,0.92);

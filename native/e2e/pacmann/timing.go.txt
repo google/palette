@@ -1,0 +1,948 @@
+// Native private-search harness. Compiled beside the unchanged upstream
+// PIRGraphInfo and graphann search, with boundary-only instrumentation in PianoPIR.
+package main
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"math/rand"
+	"net"
+	"os"
+	"runtime"
+	"sort"
+	"strconv"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"example.com/private-search/graphann"
+	"example.com/private-search/pianopir"
+)
+
+var processEpoch = time.Now()
+
+func monotonicNS() int64 {
+	return time.Since(processEpoch).Nanoseconds()
+}
+
+const maxCPUs = 1024
+
+type cpuMask [maxCPUs / 64]uint64
+
+func pinProcessToCPU(cpu int) error {
+	if cpu < 0 {
+		return nil
+	}
+	if cpu >= maxCPUs {
+		return fmt.Errorf("CPU %d out of range", cpu)
+	}
+	var m cpuMask
+	m[cpu/64] |= 1 << (uint(cpu) % 64)
+	pinned := map[int]bool{}
+	for pass := 0; pass < 16; pass++ {
+		entries, err := os.ReadDir("/proc/self/task")
+		if err != nil {
+			return err
+		}
+		tids := make([]int, 0, len(entries))
+		for _, e := range entries {
+			if tid, err := strconv.Atoi(e.Name()); err == nil {
+				tids = append(tids, tid)
+			}
+		}
+		sort.Ints(tids)
+		fresh := false
+		for _, tid := range tids {
+			_, _, errno := syscall.RawSyscall(syscall.SYS_SCHED_SETAFFINITY, uintptr(tid), unsafe.Sizeof(m), uintptr(unsafe.Pointer(&m)))
+			if errno != 0 {
+				if errno == syscall.ESRCH {
+					continue
+				}
+				return fmt.Errorf("sched_setaffinity(%d): %v", tid, errno)
+			}
+			if !pinned[tid] {
+				pinned[tid] = true
+				fresh = true
+			}
+		}
+		if !fresh {
+			return nil
+		}
+	}
+	return fmt.Errorf("threads kept appearing while pinning")
+}
+
+func readFullTimed(r io.Reader, buf []byte) (recvStartNS, recvEndNS int64, n int, err error) {
+	if len(buf) == 0 {
+		now := monotonicNS()
+		return now, now, 0, nil
+	}
+	n0, err := r.Read(buf[:1])
+	if n0 > 0 {
+		recvStartNS = monotonicNS()
+	}
+	if err != nil {
+		if recvStartNS == 0 {
+			recvStartNS = monotonicNS()
+		}
+		return recvStartNS, monotonicNS(), n0, err
+	}
+	var nRest int
+	if len(buf) > 1 {
+		nRest, err = io.ReadFull(r, buf[1:])
+	}
+	recvEndNS = monotonicNS()
+	return recvStartNS, recvEndNS, n0 + nRest, err
+}
+
+func writeFullTimed(w io.Writer, buf []byte) (sendStartNS, sendEndNS int64, n int, err error) {
+	sendStartNS = monotonicNS()
+	n, err = w.Write(buf)
+	sendEndNS = monotonicNS()
+	return sendStartNS, sendEndNS, n, err
+}
+
+type roundNetStats struct {
+	SendStartNS, SendEndNS int64
+	RecvStartNS, RecvEndNS int64
+	ClientSendToReceiveNS  int64
+	WireUploadBytes        uint64
+	WireDownloadBytes      uint64
+}
+
+type transcript struct {
+	ids      []int
+	vertices []graphann.Vertex
+}
+
+// One online round: a single batched GetVertexInfo call (parallel expansions of
+// M ids each). Counter fields are deltas of pianopir.BenchmarkCounters.
+type round struct {
+	WallNS, ServerNS, MaintenanceNS, ClientNS, ClientQueryNS           int64
+	UploadBytes, DownloadBytes, Calls, ClientCalls, ClientLocalAnswers uint64
+	Requested                                                          int
+	Net                                                                *roundNetStats
+}
+
+type checkedGraph struct {
+	*PIRGraphInfo
+	trace         []transcript
+	rounds        []round
+	bookkeepingNS int64
+	curRoundNet   *roundNetStats
+}
+
+func (g *checkedGraph) GetVertexInfo(ids []int) ([]graphann.Vertex, error) {
+	begin := time.Now()
+	before := pianopir.BenchmarkCounters
+	if g.curRoundNet != nil {
+		*g.curRoundNet = roundNetStats{}
+	}
+	start := time.Now()
+	v, err := g.PIRGraphInfo.GetVertexInfo(ids)
+	end := time.Now()
+	after := pianopir.BenchmarkCounters
+	var netCopy *roundNetStats
+	if g.curRoundNet != nil && g.curRoundNet.SendStartNS > 0 {
+		cp := *g.curRoundNet
+		netCopy = &cp
+	}
+	g.rounds = append(g.rounds, round{
+		WallNS:             end.Sub(start).Nanoseconds(),
+		ServerNS:           after.ServerNS - before.ServerNS,
+		MaintenanceNS:      after.PreprocessNS - before.PreprocessNS,
+		ClientNS:           after.ClientNS - before.ClientNS,
+		ClientQueryNS:      after.ClientQueryNS - before.ClientQueryNS,
+		UploadBytes:        after.UploadBytes - before.UploadBytes,
+		DownloadBytes:      after.DownloadBytes - before.DownloadBytes,
+		Calls:              after.Calls - before.Calls,
+		ClientCalls:        after.ClientCalls - before.ClientCalls,
+		ClientLocalAnswers: after.ClientLocalAnswers - before.ClientLocalAnswers,
+		Requested:          len(ids),
+		Net:                netCopy,
+	})
+	g.trace = append(g.trace, transcript{append([]int(nil), ids...), v})
+	// Harness bookkeeping inside the search timer, reported separately.
+	g.bookkeepingNS += time.Since(begin).Nanoseconds() - end.Sub(start).Nanoseconds()
+	return v, err
+}
+
+// Split one query's measured interval. roundtripNS excludes maintenance, as
+// roundtrip_seconds does. Client PIR work is the time inside PianoPIR client
+// Query calls; recovery is that time minus query generation and server time;
+// batch work is the rest of each round (partitioning, record decoding and the
+// upstream neighbor check); traversal is everything outside the rounds.
+type split struct {
+	ServerNS, MaintenanceNS, ClientQueryNS, ClientRecoverNS, BatchNS, TraversalNS int64
+}
+
+func splitQuery(rounds []round, bookkeepingNS, roundtripNS int64) split {
+	var s split
+	var wall, client int64
+	for _, r := range rounds {
+		wall += r.WallNS
+		client += r.ClientNS
+		s.ServerNS += r.ServerNS
+		s.MaintenanceNS += r.MaintenanceNS
+		s.ClientQueryNS += r.ClientQueryNS
+	}
+	s.ClientRecoverNS = client - s.ClientQueryNS - s.ServerNS
+	s.BatchNS = wall - s.MaintenanceNS - client
+	s.TraversalNS = roundtripNS - (wall - s.MaintenanceNS) - bookkeepingNS
+	return s
+}
+
+func (g *checkedGraph) verify() (int, int, int) {
+	verified, dropped, pirMisses := 0, 0, 0
+	parts := g.M / 2
+	size := (g.N + parts - 1) / parts
+	for _, t := range g.trace {
+		count := make([]int, parts)
+		success := map[int]bool{}
+		for _, id := range t.ids {
+			p := id / size
+			if count[p] < len(t.ids)/parts {
+				success[id] = true
+			}
+			count[p]++
+		}
+		for i, id := range t.ids {
+			v := t.vertices[i]
+			allZero := true
+			for _, x := range v.Vector {
+				if x != 0 {
+					allZero = false
+				}
+			}
+			for _, x := range v.Neighbors {
+				if x != 0 {
+					allZero = false
+				}
+			}
+			if success[id] && allZero {
+				pirMisses++
+				continue
+			}
+			for j, x := range v.Vector {
+				want := float32(0)
+				if success[id] {
+					want = g.vectors[id][j]
+				}
+				if math.Float32bits(x) != math.Float32bits(want) {
+					panic(fmt.Sprintf("decrypted vector mismatch: id=%d dim=%d got=%g expected=%g", id, j, x, want))
+				}
+			}
+			for j, x := range v.Neighbors {
+				want := 0
+				if success[id] {
+					want = g.graph[id][j]
+				}
+				if x != want {
+					panic("decrypted neighbor mismatch")
+				}
+			}
+			if success[id] {
+				verified++
+			} else {
+				dropped++
+			}
+		}
+	}
+	return verified, dropped, pirMisses
+}
+
+// Client-side query projection inputs (bench/systems/pacmann.py:export_pacmann_client):
+// "PACMANN\x00", u64 queries, raw dimension, projected dimension, then float32 raw
+// queries, the PCA mean and the components (raw x projected, row-major).
+type clientInputs struct {
+	raw, mean, components []float32
+	rawDim, dim           int
+}
+
+func readClientInputs(path string, queries, dim int) *clientInputs {
+	f, err := os.Open(path)
+	if err != nil {
+		panic(err)
+	}
+	defer f.Close()
+	read := func(v interface{}) {
+		if err := binary.Read(f, binary.LittleEndian, v); err != nil {
+			panic(err)
+		}
+	}
+	var magic [8]byte
+	read(&magic)
+	if string(magic[:]) != "PACMANN\x00" {
+		panic("not a Pacmann client file")
+	}
+	var header [3]uint64
+	read(&header)
+	if int(header[0]) < queries || int(header[2]) != dim {
+		panic("client file does not match the queries")
+	}
+	c := &clientInputs{rawDim: int(header[1]), dim: dim}
+	c.raw = make([]float32, int(header[0])*c.rawDim)
+	read(c.raw)
+	c.mean = make([]float32, c.rawDim)
+	read(c.mean)
+	c.components = make([]float32, c.rawDim*dim)
+	read(c.components)
+	return c
+}
+
+// projectCentered is the adapter's PCA transform, (q - mean) C, summed in float64.
+func projectCentered(q, mean, components []float32, out []float64) {
+	d := len(out)
+	for j := range out {
+		out[j] = 0
+	}
+	for i, x := range q {
+		centered := float64(x) - float64(mean[i])
+		row := components[i*d : (i+1)*d]
+		for j := range out {
+			out[j] += centered * float64(row[j])
+		}
+	}
+}
+
+// projectionMatches checks the native projection against the accuracy run's
+// float32 queries within float32 rounding; it returns the largest difference.
+func projectionMatches(native []float64, reference []float32) (float64, bool) {
+	worst := 0.0
+	for j, x := range native {
+		e := math.Abs(x - float64(reference[j]))
+		if e > worst {
+			worst = e
+		}
+		if e > 1e-5+1e-4*math.Abs(float64(reference[j])) {
+			return worst, false
+		}
+	}
+	return worst, true
+}
+
+func makeRoundExchange(conn net.Conn, curNet *roundNetStats) func(p *pianopir.SimpleBatchPianoPIR, queries []pianopir.PreparedSubQuery) error {
+	var reqBuf, respBuf []byte
+	return func(p *pianopir.SimpleBatchPianoPIR, queries []pianopir.PreparedSubQuery) error {
+		entryWords := int(p.Config().DBEntrySize)
+		totalOffsets := 0
+		for k := range queries {
+			setSize := int(p.SubPIRServer(queries[k].PartIdx).ConfigSetSize())
+			totalOffsets += setSize
+		}
+		reqBytes := totalOffsets * 4
+		respBytes := len(queries) * entryWords * 8
+		if cap(reqBuf) < reqBytes {
+			reqBuf = make([]byte, reqBytes)
+		} else {
+			reqBuf = reqBuf[:reqBytes]
+		}
+		if cap(respBuf) < respBytes {
+			respBuf = make([]byte, respBytes)
+		} else {
+			respBuf = respBuf[:respBytes]
+		}
+		pos := 0
+		for k := range queries {
+			setSize := int(p.SubPIRServer(queries[k].PartIdx).ConfigSetSize())
+			if queries[k].NeedExchange {
+				for _, off := range queries[k].Offsets {
+					binary.LittleEndian.PutUint32(reqBuf[pos:], off)
+					pos += 4
+				}
+			} else {
+				for s := 0; s < setSize; s++ {
+					binary.LittleEndian.PutUint32(reqBuf[pos:], 0)
+					pos += 4
+				}
+			}
+		}
+		sendStart, sendEnd, upN, err := writeFullTimed(conn, reqBuf)
+		if err != nil {
+			return err
+		}
+		recvStart, recvEnd, downN, err := readFullTimed(conn, respBuf)
+		if err != nil {
+			return err
+		}
+		if curNet != nil {
+			if curNet.SendStartNS == 0 {
+				curNet.SendStartNS = sendStart
+			}
+			curNet.SendEndNS = sendEnd
+			if curNet.RecvStartNS == 0 {
+				curNet.RecvStartNS = recvStart
+			}
+			curNet.RecvEndNS = recvEnd
+			curNet.ClientSendToReceiveNS += recvEnd - sendStart
+			curNet.WireUploadBytes += uint64(upN)
+			curNet.WireDownloadBytes += uint64(downN)
+		}
+		rpos := 0
+		for k := range queries {
+			if queries[k].NeedExchange {
+				resp := make([]uint64, entryWords)
+				for w := 0; w < entryWords; w++ {
+					resp[w] = binary.LittleEndian.Uint64(respBuf[rpos:])
+					rpos += 8
+				}
+				queries[k].Response = resp
+			} else {
+				rpos += entryWords * 8
+			}
+		}
+		return nil
+	}
+}
+
+func setNoDelay(conn net.Conn) {
+	if tcpConn, ok := conn.(*net.TCPConn); ok {
+		_ = tcpConn.SetNoDelay(true)
+	}
+}
+
+func openEmitter(outPath string) (func(any), func()) {
+	f, err := os.Create(outPath)
+	if err != nil {
+		panic(err)
+	}
+	enc := json.NewEncoder(f)
+	emit := func(v any) {
+		if err := enc.Encode(v); err != nil {
+			panic(err)
+		}
+		_ = f.Sync()
+	}
+	return emit, func() { _ = f.Close() }
+}
+
+func baseSetupRecord(provider *PIRGraphInfo, steps, parallel, warmups, repeats int, perCallRPC bool, setupSeconds float64) (map[string]any, uint64, uint64) {
+	p := provider.PIR
+	cfg := p.Config()
+	batches := uint64(steps * parallel)
+	nominal := p.CommCostPerBatchOnline() * batches
+	nominalDown := cfg.PartitionNum * pianopir.QueryPerPartition * cfg.DBEntrySize * 8 * batches
+	return map[string]any{
+		"kind":                            "setup",
+		"protocol":                        "pacmann",
+		"documents":                       provider.N,
+		"dimensions":                      provider.Dim,
+		"degree":                          provider.M,
+		"steps":                           steps,
+		"parallel":                        parallel,
+		"setup_seconds":                   setupSeconds,
+		"database_bytes":                  provider.DBTotalSize,
+		"support_batches":                 p.SupportBatchNum,
+		"nominal_online_bytes":            nominal,
+		"nominal_online_upload_bytes":     nominal - nominalDown,
+		"nominal_online_download_bytes":   nominalDown,
+		"nominal_rounds":                  steps,
+		"batches_per_round":               parallel,
+		"partitions":                      cfg.PartitionNum,
+		"queries_per_partition_per_batch": pianopir.QueryPerPartition,
+		"db_entry_bytes":                  cfg.DBEntryByteNum,
+		"failure_prob_log2":               8,
+		"warmups":                         warmups,
+		"repeats":                         repeats,
+		"per_call_rpc":                    perCallRPC,
+	}, nominal, nominalDown
+}
+
+func preprocessFromStream(provider *PIRGraphInfo, r io.Reader) (recvStartNS, recvEndNS int64, wireBytes int) {
+	entryBytes := uint64(provider.Dim*4 + provider.M*4)
+	totalBytes := uint64(provider.N) * entryBytes
+	dbBuf := make([]byte, totalBytes)
+	var err error
+	recvStartNS, recvEndNS, wireBytes, err = readFullTimed(r, dbBuf)
+	if err != nil {
+		panic(err)
+	}
+	rawDB := make([]uint64, totalBytes/8)
+	for i := range rawDB {
+		rawDB[i] = binary.LittleEndian.Uint64(dbBuf[i*8:])
+	}
+	provider.rawDB = rawDB
+	provider.DBEntryByteNum = entryBytes
+	provider.DBTotalSize = totalBytes
+	provider.PIR = pianopir.NewSimpleBatchPianoPIR(uint64(provider.N), entryBytes, uint64(provider.M), rawDB, 8)
+	provider.PIR.Preprocessing()
+	return recvStartNS, recvEndNS, wireBytes
+}
+
+func answerSubPIRCall(srv *pianopir.PianoPIRServer, req []byte, offsets []uint32, resp []byte, entryWords int) int64 {
+	for s := range offsets {
+		offsets[s] = binary.LittleEndian.Uint32(req[s*4:])
+	}
+	callStart := time.Now()
+	ans, err := srv.PrivateQuery(offsets)
+	if err != nil {
+		panic(err)
+	}
+	serverNS := time.Since(callStart).Nanoseconds()
+	for w := 0; w < entryWords; w++ {
+		binary.LittleEndian.PutUint64(resp[w*8:], ans[w])
+	}
+	return serverNS
+}
+
+func runServer(n, d, m, steps, parallel, warmups, repeats int, input, graphFile, listenAddr, outPath string, perCallRPC, streamDB bool) {
+	vectors, err := graphann.LoadFloat32MatrixFromNpy(input, n, d)
+	if err != nil {
+		panic(err)
+	}
+	graph, err := graphann.LoadGraphFromNpyFile(graphFile, n, m)
+	if err != nil {
+		panic(err)
+	}
+	serveLoadedGraph(n, d, m, steps, parallel, warmups, repeats, vectors, graph, listenAddr, outPath, perCallRPC, streamDB)
+}
+
+func serveLoadedGraph(n, d, m, steps, parallel, warmups, repeats int, vectors [][]float32, graph [][]int, listenAddr, outPath string, perCallRPC, streamDB bool) {
+	provider := &PIRGraphInfo{N: n, Dim: d, M: m, vectors: vectors, graph: graph, skipPrep: true}
+	rand.Seed(0)
+	start := time.Now()
+	provider.Preprocess()
+	serverSetup := time.Since(start).Seconds()
+
+	emit, closeOut := openEmitter(outPath)
+	defer closeOut()
+
+	listener, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		panic(err)
+	}
+	defer listener.Close()
+
+	p := provider.PIR
+	cfg := p.Config()
+	setupRecord, _, _ := baseSetupRecord(provider, steps, parallel, warmups, repeats, perCallRPC, serverSetup)
+	setupRecord["role"] = "server"
+	setupRecord["transport"] = "tcp"
+	setupRecord["stream_db"] = streamDB
+	setupRecord["server_setup_seconds"] = serverSetup
+	emit(setupRecord)
+
+	actualAddr := listener.Addr().String()
+	readyRecord := map[string]any{
+		"type":         "ready",
+		"kind":         "ready",
+		"protocol":     "pacmann",
+		"listen":       actualAddr,
+		"listen_addr":  actualAddr,
+		"per_call_rpc": perCallRPC,
+		"stream_db":    streamDB,
+	}
+	emit(readyRecord)
+	if readyBytes, err := json.Marshal(readyRecord); err == nil {
+		fmt.Println(string(readyBytes))
+	}
+
+	conn, err := listener.Accept()
+	if err != nil {
+		panic(err)
+	}
+	defer conn.Close()
+	setNoDelay(conn)
+
+	if streamDB {
+		dbBytes := make([]byte, len(provider.rawDB)*8)
+		for i, word := range provider.rawDB {
+			binary.LittleEndian.PutUint64(dbBytes[i*8:], word)
+		}
+		sendStart, sendEnd, written, err := writeFullTimed(conn, dbBytes)
+		if err != nil {
+			panic(err)
+		}
+		emit(map[string]any{
+			"kind":          "offline_stream",
+			"role":          "server",
+			"send_start_ns": sendStart,
+			"send_end_ns":   sendEnd,
+			"wire_bytes":    written,
+			"logical_bytes": len(dbBytes),
+		})
+	}
+
+	partNum := int(cfg.PartitionNum)
+	queriesPerPart := int(pianopir.QueryPerPartition) * parallel
+	entryWords := int(cfg.DBEntrySize)
+	setSizes := make([]int, partNum)
+	roundOffsets := 0
+	for partIdx := 0; partIdx < partNum; partIdx++ {
+		setSizes[partIdx] = int(p.SubPIRServer(uint64(partIdx)).ConfigSetSize())
+		roundOffsets += queriesPerPart * setSizes[partIdx]
+	}
+	reqBuf := make([]byte, roundOffsets*4)
+	respBuf := make([]byte, partNum*queriesPerPart*entryWords*8)
+
+	totalQueries := warmups + repeats
+	for qIdx := 0; qIdx < totalQueries; qIdx++ {
+		var qRecvStart, qRecvEnd, qSendStart, qSendEnd int64
+		var qResidenceNS, qServerNS int64
+		var qWireUp, qWireDown uint64
+		rounds := make([]map[string]any, 0, steps)
+
+		for rIdx := 0; rIdx < steps; rIdx++ {
+			var rRecvStart, rRecvEnd, rSendStart, rSendEnd int64
+			var rResidenceNS, rServerNS int64
+			var rWireUp, rWireDown uint64
+
+			if !perCallRPC {
+				var upN, downN int
+				rRecvStart, rRecvEnd, upN, err = readFullTimed(conn, reqBuf)
+				if err != nil {
+					if err == io.EOF && rIdx == 0 {
+						return
+					}
+					panic(err)
+				}
+				pos, wpos := 0, 0
+				for partIdx := 0; partIdx < partNum; partIdx++ {
+					srv := p.SubPIRServer(uint64(partIdx))
+					setSize := setSizes[partIdx]
+					offsets := make([]uint32, setSize)
+					for j := 0; j < queriesPerPart; j++ {
+						rServerNS += answerSubPIRCall(srv, reqBuf[pos:pos+setSize*4], offsets, respBuf[wpos:wpos+entryWords*8], entryWords)
+						pos += setSize * 4
+						wpos += entryWords * 8
+					}
+				}
+				rSendStart, rSendEnd, downN, err = writeFullTimed(conn, respBuf)
+				if err != nil {
+					panic(err)
+				}
+				rWireUp, rWireDown = uint64(upN), uint64(downN)
+				rResidenceNS = rSendEnd - rRecvStart
+			} else {
+				for partIdx := 0; partIdx < partNum; partIdx++ {
+					srv := p.SubPIRServer(uint64(partIdx))
+					setSize := setSizes[partIdx]
+					callReq, callResp := reqBuf[:setSize*4], respBuf[:entryWords*8]
+					offsets := make([]uint32, setSize)
+					for j := 0; j < queriesPerPart; j++ {
+						cRecvStart, cRecvEnd, upN, err := readFullTimed(conn, callReq)
+						if err != nil {
+							if err == io.EOF && rIdx == 0 && partIdx == 0 && j == 0 {
+								return
+							}
+							panic(err)
+						}
+						rServerNS += answerSubPIRCall(srv, callReq, offsets, callResp, entryWords)
+						cSendStart, cSendEnd, downN, err := writeFullTimed(conn, callResp)
+						if err != nil {
+							panic(err)
+						}
+						if partIdx == 0 && j == 0 {
+							rRecvStart, rSendStart = cRecvStart, cSendStart
+						}
+						rRecvEnd, rSendEnd = cRecvEnd, cSendEnd
+						rWireUp += uint64(upN)
+						rWireDown += uint64(downN)
+						rResidenceNS += cSendEnd - cRecvStart
+					}
+				}
+			}
+
+			if rIdx == 0 {
+				qRecvStart, qSendStart = rRecvStart, rSendStart
+			}
+			qRecvEnd, qSendEnd = rRecvEnd, rSendEnd
+			qResidenceNS += rResidenceNS
+			qServerNS += rServerNS
+			qWireUp += rWireUp
+			qWireDown += rWireDown
+
+			rounds = append(rounds, map[string]any{
+				"round":               rIdx,
+				"recv_start_ns":       rRecvStart,
+				"recv_end_ns":         rRecvEnd,
+				"send_start_ns":       rSendStart,
+				"send_end_ns":         rSendEnd,
+				"server_seconds":      float64(rServerNS) / 1e9,
+				"server_residence_ms": float64(rResidenceNS) / 1e6,
+				"wire_upload_bytes":   rWireUp,
+				"wire_download_bytes": rWireDown,
+			})
+		}
+
+		emit(map[string]any{
+			"kind":                     "query",
+			"role":                     "server",
+			"query_index":              qIdx,
+			"warmup":                   qIdx < warmups,
+			"recv_start_ns":            qRecvStart,
+			"recv_end_ns":              qRecvEnd,
+			"send_start_ns":            qSendStart,
+			"send_end_ns":              qSendEnd,
+			"server_seconds":           float64(qServerNS) / 1e9,
+			"server_residence_ms":      float64(qResidenceNS) / 1e6,
+			"server_residence_seconds": float64(qResidenceNS) / 1e9,
+			"wire_upload_bytes":        qWireUp,
+			"wire_download_bytes":      qWireDown,
+			"logical_upload_bytes":     qWireUp,
+			"logical_download_bytes":   qWireDown,
+			"private_server_calls":     uint64(steps * partNum * queriesPerPart),
+			"online_rounds":            steps,
+			"rounds":                   rounds,
+		})
+	}
+}
+
+// validateDimension rejects vector dimensions the PIR database cannot hold exactly. Each entry
+// is (d+m)*4 bytes; pianopir reads it as (d+m)*4/8 uint64 words and its AVX2 xorSlices only
+// processes whole 4-word chunks, silently dropping any remainder, so (d+m)*4 must be a
+// multiple of 32 bytes (d%8 == 0 for the harness's m=32). Upstream's own default is d=128.
+func validateDimension(d, m int) error {
+	if d <= 0 || (d+m)*4%32 != 0 {
+		return fmt.Errorf("-d %d unsupported: (d+%d)*4 bytes per PIR entry must be a positive multiple of 32 (d %% 8 == 0 for m=32)", d, m)
+	}
+	return nil
+}
+
+func main() {
+	n := flag.Int("n", 0, "documents")
+	dim := flag.Int("d", 192, "vector dimension of -input/-query (projected; must be a multiple of 8)")
+	input := flag.String("input", "", "float64 numpy documents")
+	query := flag.String("query", "", "float64 numpy queries")
+	graphFile := flag.String("graph", "", "int32 numpy graph")
+	out := flag.String("out", "", "JSONL output")
+	logFlag := flag.String("log", "", "JSONL output (alias for -out)")
+	warmups := flag.Int("warmups", 3, "warmup queries")
+	repeats := flag.Int("repeats", 25, "distinct measured queries")
+	clientFile := flag.String("client", "", "raw queries + PCA mean/components for the client projection (optional)")
+	mode := flag.String("mode", "in-process", "execution mode: in-process, server, or client")
+	listenAddr := flag.String("listen", "", "TCP listen address for -mode server")
+	connectAddr := flag.String("connect", "", "TCP connect address for -mode client")
+	perCallRPC := flag.Bool("per-call-rpc", false, "issue one exchange per sub-PIR call instead of one batched exchange per round")
+	streamDB := flag.Bool("stream-db", false, "stream raw uint64 database over TCP during setup in server/client mode")
+	onlineCPU := flag.Int("online-cpu", -1, "pin all OS threads to this CPU (-1: inherit affinity)")
+	maxHops := flag.Int("steps", 20, "max hops H of the beam search, one online round each (upstream default 20; Pacmann tunes H per corpus size); server and client must agree")
+	flag.Parse()
+
+	if *out == "" && *logFlag != "" {
+		*out = *logFlag
+	}
+	runtime.GOMAXPROCS(1)
+	if err := pinProcessToCPU(*onlineCPU); err != nil {
+		panic(err)
+	}
+	pianopir.BenchmarkCounters.PerCallRPC = *perCallRPC
+
+	const m, parallel = 32, 3
+	steps := *maxHops
+	if steps <= 0 {
+		fmt.Fprintf(os.Stderr, "-steps %d must be positive\n", steps)
+		os.Exit(2)
+	}
+	d := *dim
+	if err := validateDimension(d, m); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if *mode == "server" {
+		runServer(*n, d, m, steps, parallel, *warmups, *repeats, *input, *graphFile, *listenAddr, *out, *perCallRPC, *streamDB)
+		return
+	}
+
+	vectors, err := graphann.LoadFloat32MatrixFromNpy(*input, *n, d)
+	if err != nil {
+		panic(err)
+	}
+	queries, err := graphann.LoadFloat32MatrixFromNpy(*query, *warmups+*repeats, d)
+	if err != nil {
+		panic(err)
+	}
+	graph, err := graphann.LoadGraphFromNpyFile(*graphFile, *n, m)
+	if err != nil {
+		panic(err)
+	}
+
+	var conn net.Conn
+	var curRoundNet roundNetStats
+	if *mode == "client" {
+		conn, err = net.Dial("tcp", *connectAddr)
+		if err != nil {
+			panic(err)
+		}
+		defer conn.Close()
+		setNoDelay(conn)
+	}
+
+	provider := &checkedGraph{PIRGraphInfo: &PIRGraphInfo{N: *n, Dim: d, M: m, vectors: vectors, graph: graph}}
+	var streamRecvStart, streamRecvEnd int64
+	var streamBytes int
+	rand.Seed(0)
+	start := time.Now()
+	if *mode == "client" && *streamDB {
+		streamRecvStart, streamRecvEnd, streamBytes = preprocessFromStream(provider.PIRGraphInfo, conn)
+	} else {
+		provider.Preprocess()
+	}
+	setup := time.Since(start).Seconds()
+	// Match the accuracy adapter's cached starting vertices. Crypto preprocessing
+	// consumes global PRNG draws, so initialize this independent cache afterward.
+	rand.Seed(0)
+	starts, err := provider.GetStartVertex()
+	if err != nil {
+		panic(err)
+	}
+	if *mode == "client" {
+		provider.curRoundNet = &curRoundNet
+		pianopir.BenchmarkCounters.RoundExchange = makeRoundExchange(conn, &curRoundNet)
+	}
+
+	frontend := graphann.GraphANNFrontend{Graph: provider, StartVertices: starts}
+	emit, closeOut := openEmitter(*out)
+	defer closeOut()
+	p := provider.PIR
+	// Fixed-batch accounting: every round queries QueryPerPartition entries per
+	// partition and parallel batch, each a SetSize-offset upload and one entry down.
+	setupRecord, nominal, nominalDown := baseSetupRecord(provider.PIRGraphInfo, steps, parallel, *warmups, *repeats, *perCallRPC, setup)
+	setupRecord["pir_preprocessing_seconds"] = p.PreprocessingTime()
+	setupRecord["client_pir_state_bytes"] = p.LocalStorageSize()
+	setupRecord["start_cache_bytes"] = len(starts) * (d + m) * 4
+	setupRecord["refresh_window_queries"] = float64(p.SupportBatchNum) / float64(steps*parallel)
+	setupRecord["amortized_offline_bytes"] = p.CommCostPerBatchOffline() * uint64(steps*parallel)
+	setupRecord["amortized_maintenance_seconds"] = p.PreprocessingTime() * float64(steps*parallel) / float64(p.SupportBatchNum)
+	if *mode == "client" {
+		setupRecord["role"] = "client"
+		setupRecord["transport"] = "tcp"
+		setupRecord["stream_db"] = *streamDB
+		if *streamDB {
+			setupRecord["stream_db_recv_start_ns"] = streamRecvStart
+			setupRecord["stream_db_recv_end_ns"] = streamRecvEnd
+			setupRecord["stream_db_wire_bytes"] = streamBytes
+		}
+	}
+	emit(setupRecord)
+
+	var client *clientInputs
+	if *clientFile != "" {
+		client = readClientInputs(*clientFile, len(queries), d)
+	}
+	projected := make([]float64, d)
+	for i, q := range queries {
+		// Client-local query projection, outside the online timer: the search
+		// below uses the accuracy run's projected query, which this must match.
+		clientProject, projectError := 0.0, 0.0
+		if client != nil {
+			phase := time.Now()
+			projectCentered(client.raw[i*client.rawDim:(i+1)*client.rawDim], client.mean, client.components, projected)
+			clientProject = time.Since(phase).Seconds()
+			var ok bool
+			if projectError, ok = projectionMatches(projected, q); !ok {
+				panic(fmt.Sprintf("projection mismatch query=%d max_error=%g", i, projectError))
+			}
+		}
+		provider.trace = nil
+		provider.rounds = nil
+		provider.bookkeepingNS = 0
+		savedPerCall := pianopir.BenchmarkCounters.PerCallRPC
+		savedExchange := pianopir.BenchmarkCounters.RoundExchange
+		pianopir.BenchmarkCounters = pianopir.BenchmarkStats{
+			PerCallRPC:    savedPerCall,
+			RoundExchange: savedExchange,
+		}
+		start = time.Now()
+		ranks, _ := frontend.SearchKNN(q, 100, steps, parallel, false)
+		elapsedNS := time.Since(start).Nanoseconds()
+		elapsed := float64(elapsedNS) / 1e9
+		stats := pianopir.BenchmarkCounters
+		parts := splitQuery(provider.rounds, provider.bookkeepingNS, elapsedNS-stats.PreprocessNS)
+		rounds := make([]map[string]interface{}, len(provider.rounds))
+		var qSendStart, qSendEnd, qRecvStart, qRecvEnd, qClientSRNS int64
+		var qWireUp, qWireDown uint64
+		for j, r := range provider.rounds {
+			rm := map[string]interface{}{
+				"wall_seconds":         float64(r.WallNS) / 1e9,
+				"server_seconds":       float64(r.ServerNS) / 1e9,
+				"maintenance_seconds":  float64(r.MaintenanceNS) / 1e9,
+				"client_pir_seconds":   float64(r.ClientNS) / 1e9,
+				"client_query_seconds": float64(r.ClientQueryNS) / 1e9,
+				"upload_bytes":         r.UploadBytes,
+				"download_bytes":       r.DownloadBytes,
+				"private_server_calls": r.Calls,
+				"client_pir_calls":     r.ClientCalls,
+				"client_local_answers": r.ClientLocalAnswers,
+				"requested_ids":        r.Requested,
+			}
+			if r.Net != nil {
+				rm["send_start_ns"] = r.Net.SendStartNS
+				rm["send_end_ns"] = r.Net.SendEndNS
+				rm["recv_start_ns"] = r.Net.RecvStartNS
+				rm["recv_end_ns"] = r.Net.RecvEndNS
+				rm["client_send_to_receive_ms"] = float64(r.Net.ClientSendToReceiveNS) / 1e6
+				rm["wire_upload_bytes"] = r.Net.WireUploadBytes
+				rm["wire_download_bytes"] = r.Net.WireDownloadBytes
+				if j == 0 {
+					qSendStart = r.Net.SendStartNS
+					qRecvStart = r.Net.RecvStartNS
+				}
+				qSendEnd = r.Net.SendEndNS
+				qRecvEnd = r.Net.RecvEndNS
+				qClientSRNS += r.Net.ClientSendToReceiveNS
+				qWireUp += r.Net.WireUploadBytes
+				qWireDown += r.Net.WireDownloadBytes
+			}
+			rounds[j] = rm
+		}
+		// Full record verification is deliberately outside the timer.
+		verified, dropped, pirMisses := provider.verify()
+		record := map[string]interface{}{
+			"kind":                                  "query",
+			"query_index":                           i,
+			"warmup":                                i < *warmups,
+			"roundtrip_seconds":                     elapsed - float64(stats.PreprocessNS)/1e9,
+			"elapsed_including_maintenance_seconds": elapsed,
+			"server_seconds":                        float64(stats.ServerNS) / 1e9,
+			"observed_upload_bytes":                 stats.UploadBytes,
+			"observed_download_bytes":               stats.DownloadBytes,
+			"private_server_calls":                  stats.Calls,
+			"internal_maintenance_seconds":          float64(stats.PreprocessNS) / 1e9,
+			"internal_maintenance_calls":            stats.PreprocessCalls,
+			"online_rounds":                         len(provider.rounds),
+			"rounds":                                rounds,
+			"client_query_seconds":                  float64(parts.ClientQueryNS) / 1e9,
+			"client_recover_seconds":                float64(parts.ClientRecoverNS) / 1e9,
+			"client_batch_seconds":                  float64(parts.BatchNS) / 1e9,
+			"client_traversal_seconds":              float64(parts.TraversalNS) / 1e9,
+			"harness_bookkeeping_seconds":           float64(provider.bookkeepingNS) / 1e9,
+			"client_pir_calls":                      stats.ClientCalls,
+			"client_local_answers":                  stats.ClientLocalAnswers,
+			"verified_records":                      verified,
+			"quota_dropped_records":                 dropped,
+			"unexpected_pir_drops":                  pirMisses,
+			"pir_query_errors":                      stats.QueryErrors,
+			"top100":                                ranks,
+		}
+		if *mode == "client" {
+			record["role"] = "client"
+			record["transport"] = "tcp"
+			record["send_start_ns"] = qSendStart
+			record["send_end_ns"] = qSendEnd
+			record["recv_start_ns"] = qRecvStart
+			record["recv_end_ns"] = qRecvEnd
+			record["client_send_to_receive_ms"] = float64(qClientSRNS) / 1e6
+			record["client_send_to_receive_seconds"] = float64(qClientSRNS) / 1e9
+			record["wire_upload_bytes"] = qWireUp
+			record["wire_download_bytes"] = qWireDown
+			record["logical_upload_bytes"] = nominal - nominalDown
+			record["logical_download_bytes"] = nominalDown
+		}
+		if client != nil {
+			record["client_project_seconds"], record["project_max_abs_error"] = clientProject, projectError
+			record["client_e2e_seconds"] = clientProject + record["roundtrip_seconds"].(float64)
+		}
+		emit(record)
+		fmt.Printf("pacmann query=%d warmup=%v seconds=%.6f verified=%d drops=%d pir_misses=%d\n", i, i < *warmups, elapsed, verified, dropped, pirMisses)
+		if p.FinishedBatchNum+uint64(steps*parallel)+10 >= p.SupportBatchNum {
+			start = time.Now()
+			p.Preprocessing()
+			emit(map[string]interface{}{"kind": "maintenance", "after_query": i, "seconds": time.Since(start).Seconds(), "download_bytes": provider.DBTotalSize})
+		}
+	}
+}

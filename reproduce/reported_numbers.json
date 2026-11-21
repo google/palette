@@ -1,0 +1,52 @@
+{
+  "pir_comparison": {
+    "csv_sha256": {
+      "pir_comparison_protocols.csv": "12e5357f5f7747e8214b58e14948617b73ea46b44b11be9e518be29d966d4283",
+      "pir_comparison_rounds.csv": "98473a4ef3014648199d2c4f0eaf26e8b64e42611164c9c0d36896cd0eb7d725"
+    },
+    "geometry_sha256": "f9d2041036d5b2f5be401966638e367dc4b4f05a1f7df16ab31be892dbb2af73",
+    "key_comparison_lookups": 1,
+    "numbers": {
+      "PirDistinctShapes": "770",
+      "PirExampleLookups": "1{,}066",
+      "PirExampleOtherMaxOverhead": "5.2",
+      "PirExampleOtherMinOverhead": "4.0",
+      "PirExampleOverhead": "3.3",
+      "PirExampleRecordKiB": "14.4",
+      "PirKeyMaxMiB": "8",
+      "PirKeyMinMiB": "1",
+      "PirLegendOnionPercent": "7",
+      "PirLegendOursPercent": "81",
+      "PirLegendPublishedPercent": "12",
+      "PirLegendSpiralPercent": "1",
+      "PirMaxLookups": "22{,}973",
+      "PirOtherMedianOverhead": "13",
+      "PirOursImprovedPercent": "85",
+      "PirOursMedianGain": "1.3",
+      "PirOursMedianOverhead": "4.5",
+      "PirOursWinPercent": "81",
+      "PirPublishedMedianOverhead": "7.8",
+      "PirPublishedWinPercent": "85",
+      "PirRecordMaxMiB": "1.8",
+      "PirRecordMinKiB": "0.25",
+      "PirRounds": "4{,}566",
+      "PirRowsMax": "64{,}333",
+      "PirRowsMin": "22",
+      "PirShortWinPercent": "94",
+      "PirSpiralMinRecordKiB": "39",
+      "PirSpiralRounds": "36"
+    },
+    "profile_id": "centered-g17-q40_42-a25_26-b18-v1"
+  },
+  "references": {
+    "PacmannGraphDegree": {
+      "citation": "zhou2025pacmann",
+      "source": "native/e2e/pacmann/main.go; partition count is half the graph degree",
+      "value": "32"
+    },
+    "SecurityEstimateBits": {
+      "citation": "albrecht2015lwe",
+      "value": "134"
+    }
+  }
+}

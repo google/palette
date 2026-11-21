@@ -1,0 +1,37 @@
+\nextgroupplot[title={Tiptoe: 1 thread},xtick={1,2},xticklabels={Baseline,\systemname{}},ylabel={WAN latency (ms) $\leftarrow$},legend to name=matchedtiminglegend,legend columns=4]
+\addplot[fill=matchedClient,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_client_ms] {data/current/matched_tiptoe.csv};
+\addlegendentry{Client}
+\addplot[fill=matchedServer,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_server_ms] {data/current/matched_tiptoe.csv};
+\addlegendentry{Server}
+\addplot[fill=matchedTransfer,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_transfer_ms] {data/current/matched_tiptoe.csv};
+\addlegendentry{Transfer}
+\addplot[fill=matchedRtt,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_rtt_ms] {data/current/matched_tiptoe.csv};
+\addlegendentry{RTT}
+\coordinate (matched0b1) at (axis cs:1,0);
+\coordinate (matched0t1) at (axis cs:1,123.44171400);
+\coordinate (matched0break1) at (axis cs:1,405.00000000);
+\coordinate (matched0b2) at (axis cs:2,0);
+\coordinate (matched0t2) at (axis cs:2,69.68383700);
+\coordinate (matched0break2) at (axis cs:2,405.00000000);
+\nextgroupplot[title={Pacmann: 1 thread},xtick={1,2},xticklabels={Baseline,\systemname{}}]
+\addplot[fill=matchedClient,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_client_ms] {data/current/matched_pacmann.csv};
+\addplot[fill=matchedServer,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_server_ms] {data/current/matched_pacmann.csv};
+\addplot[fill=matchedTransfer,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_transfer_ms] {data/current/matched_pacmann.csv};
+\addplot[fill=matchedRtt,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_rtt_ms] {data/current/matched_pacmann.csv};
+\coordinate (matched1b1) at (axis cs:1,0);
+\coordinate (matched1t1) at (axis cs:1,450.00000000);
+\coordinate (matched1break1) at (axis cs:1,405.00000000);
+\coordinate (matched1b2) at (axis cs:2,0);
+\coordinate (matched1t2) at (axis cs:2,96.32340700);
+\coordinate (matched1break2) at (axis cs:2,405.00000000);
+\nextgroupplot[title={Amora: 32 threads},xtick={1,2},xticklabels={Baseline,\systemname{}}]
+\addplot[fill=matchedClient,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_client_ms] {data/current/matched_amora.csv};
+\addplot[fill=matchedServer,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_server_ms] {data/current/matched_amora.csv};
+\addplot[fill=matchedTransfer,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_transfer_ms] {data/current/matched_amora.csv};
+\addplot[fill=matchedRtt,draw=black!55,line width=0.4pt] table[col sep=comma,x=x,y=stage_rtt_ms] {data/current/matched_amora.csv};
+\coordinate (matched2b1) at (axis cs:1,0);
+\coordinate (matched2t1) at (axis cs:1,450.00000000);
+\coordinate (matched2break1) at (axis cs:1,405.00000000);
+\coordinate (matched2b2) at (axis cs:2,0);
+\coordinate (matched2t2) at (axis cs:2,83.68856500);
+\coordinate (matched2break2) at (axis cs:2,405.00000000);

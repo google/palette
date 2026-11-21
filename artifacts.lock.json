@@ -1,0 +1,7 @@
+{
+  "repository": "https://github.com/google/palette.git",
+  "ref": "refs/heads/artifacts",
+  "commit": "386c8ee14fad4d2ae2362940bfe420047f240540",
+  "path": "artifacts",
+  "tree": "97fb19a36617fb0beba6a9451803609bdb008293"
+}

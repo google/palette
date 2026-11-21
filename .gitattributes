@@ -1,0 +1,2 @@
+# Patch context lines intentionally contain a leading space.
+native/e2e/**/*.patch -whitespace

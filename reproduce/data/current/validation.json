@@ -1,0 +1,29 @@
+{
+  "complete_points": 2538,
+  "byte_checks": 2538,
+  "counts": {
+    "msmarco_tasb/palette": 176,
+    "msmarco_tasb/palette2": 432,
+    "sift1m_k100/palette": 140,
+    "sift1m_k100/palette2": 600,
+    "sift10m_k100/palette": 122,
+    "sift10m_k100/palette2": 528,
+    "sift100m_k100/palette": 72,
+    "sift100m_k100/palette2": 468
+  },
+  "timing_points": 2400,
+  "timing_runs": 2998,
+  "timing_counts": {
+    "msmarco_tasb/palette/t32": 169,
+    "msmarco_tasb/palette/t1": 169,
+    "msmarco_tasb/palette2/t32": 429,
+    "msmarco_tasb/palette2/t1": 429,
+    "sift1m_k100/palette/t32": 140,
+    "sift1m_k100/palette2/t32": 600,
+    "sift10m_k100/palette/t32": 115,
+    "sift10m_k100/palette2/t32": 516,
+    "sift100m_k100/palette/t32": 52,
+    "sift100m_k100/palette2/t32": 379
+  },
+  "baseline_timing_points": 30
+}

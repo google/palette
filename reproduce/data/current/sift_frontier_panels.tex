@@ -1,0 +1,48 @@
+\nextgroupplot[xmin=0.15010603,xmax=35.020853,xlabel={Communication (MiB/query)},ylabel={Recall@10 (\%)},title={SIFT1M (1/4/8 MiB)},legend to name=siftfrontierlegend,legend columns=-1]
+\addplot[comparison amora] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_0_comm_amora.csv};
+\addplot[comparison pacmann] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_0_comm_pacmann.csv};
+\addplot[comparison palette=palBlue] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_0_comm_palette_1.csv};
+\addplot[comparison palette=palGreen] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_0_comm_palette_4.csv};
+\addplot[comparison palette=palOrange] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_0_comm_palette_8.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\addlegendimage{legend image code/.code={\filldraw[fill=palBlue,draw=white,line width=0.3pt] (0.05cm,0cm) circle (1.45pt);\filldraw[fill=palGreen,draw=white,line width=0.3pt] (0.19cm,0cm) circle (1.45pt);\filldraw[fill=palOrange,draw=white,line width=0.3pt] (0.33cm,0cm) circle (1.45pt);}}
+\addlegendentry{\systemname{}}
+\addlegendimage{comparison amora}
+\addlegendentry{Amora}
+\addlegendimage{comparison pacmann}
+\addlegendentry{Pacmann}
+\nextgroupplot[xmin=0.46386809,xmax=106.93727,xlabel={Communication (MiB/query)},title={SIFT10M (1/16/64 MiB)}]
+\addplot[comparison amora] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_1_comm_amora.csv};
+\addplot[comparison pacmann] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_1_comm_pacmann.csv};
+\addplot[comparison palette=palBlue] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_1_comm_palette_1.csv};
+\addplot[comparison palette=palGreen] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_1_comm_palette_16.csv};
+\addplot[comparison palette=palOrange] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_1_comm_palette_64.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[xmin=1.4080461,xmax=481.57896,xlabel={Communication (MiB/query)},title={SIFT100M (16/32/128 MiB)}]
+\addplot[comparison amora] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_2_comm_amora.csv};
+\addplot[comparison pacmann] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_2_comm_pacmann.csv};
+\addplot[comparison palette=palBlue] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_2_comm_palette_16.csv};
+\addplot[comparison palette=palGreen] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_2_comm_palette_32.csv};
+\addplot[comparison palette=palOrange] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/sift_frontier_2_comm_palette_128.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[xmin=48.422931,xmax=1404.6755,xlabel={WAN latency (ms)},ylabel={Recall@10 (\%)}]
+\addplot[comparison amora] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_0_wan_amora.csv};
+\addplot[comparison pacmann] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_0_wan_pacmann.csv};
+\addplot[comparison palette=palBlue] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_0_wan_palette_1.csv};
+\addplot[comparison palette=palGreen] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_0_wan_palette_4.csv};
+\addplot[comparison palette=palOrange] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_0_wan_palette_8.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[xmin=57.474833,xmax=1911.0385,xlabel={WAN latency (ms)}]
+\addplot[comparison amora] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_1_wan_amora.csv};
+\addplot[comparison pacmann] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_1_wan_pacmann.csv};
+\addplot[comparison palette=palBlue] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_1_wan_palette_1.csv};
+\addplot[comparison palette=palGreen] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_1_wan_palette_16.csv};
+\addplot[comparison palette=palOrange] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_1_wan_palette_64.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[xmin=104.24032,xmax=10218.978,xlabel={WAN latency (ms)}]
+\addplot[comparison amora] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_2_wan_amora.csv};
+\addplot[comparison pacmann] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_2_wan_pacmann.csv};
+\addplot[comparison palette=palBlue] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_2_wan_palette_16.csv};
+\addplot[comparison palette=palGreen] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_2_wan_palette_32.csv};
+\addplot[comparison palette=palOrange] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/sift_frontier_2_wan_palette_128.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
