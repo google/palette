@@ -1,10 +1,10 @@
 {
   "artifact_snapshot": {
-    "commit": "60c44c3c45485d5977bb188bfec5bafb56d0cd6d",
+    "commit": "36753aeaecfe26f8f49540bbf10cd5846966c81d",
     "path": "artifacts",
     "ref": "refs/heads/artifacts",
     "repository": "https://github.com/google/palette.git",
-    "tree": "d4a1c69b713fc9583e10d0570f80a9cfb73453f8"
+    "tree": "0c8d01ef8ebbed96f056b79df005d7a369344e5b"
   },
   "artifacts_sha256": {
     "msmarco_tasb/offline/baselines/amora/report.csv": "7847c48332c07811615bcc8badacaea1dd1aa5862b77e98511ac661faadeec39",

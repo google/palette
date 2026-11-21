@@ -27,7 +27,7 @@ RING_DEGREE = 2048
 TILE_BYTES = 2 * RING_DEGREE  # one plaintext polynomial of 16-bit coefficients
 
 SOURCE_REVISIONS = {
-    "reinspire": "fe0be7e39855c7fe1501f87a597dcab04da5b6ef",
+    "reinspire": "26265f72842b028cf829cd8d573d6ab82dfcd8f8",
     "tiptoe": "ba7cae43ab8686328897aabd3b7f861622d8ac8a",
     "pacmann": "5dc056d75ceaeeedba8cbbd6b0b1c0a00a78b674",
 }

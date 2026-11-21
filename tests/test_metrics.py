@@ -828,7 +828,7 @@ def test_query_subset_metrics_ignore_unevaluated_qrels() -> None:
 
 
 def test_gen4_tall_byte_models_bundle_rows_and_from_geometry() -> None:
-    assert SOURCE_REVISIONS["reinspire"] == "fe0be7e39855c7fe1501f87a597dcab04da5b6ef"
+    assert SOURCE_REVISIONS["reinspire"] == "26265f72842b028cf829cd8d573d6ab82dfcd8f8"
     assert set(SOURCE_REVISIONS) == {"reinspire", "tiptoe", "pacmann"}
 
     base_geom = {
