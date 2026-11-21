@@ -188,3 +188,6 @@ binaries are absent. See [smoke checks](smoke/README.md) for setup diagnostics.
 
 Licensed under [Apache-2.0](LICENSE). Third-party dependencies retain their own licenses.
 This is not an officially supported Google product.
+
+Eligibility for the [Google Open Source Software Vulnerability Rewards
+Program](https://bughunters.google.com/open-source-security) is determined by the [Google Open Source Software Vulnerability Reward Program Rules](https://bughunters.google.com/about/rules/open-source/google-open-source-software-vulnerability-reward-program-rules).
