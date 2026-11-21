@@ -726,21 +726,30 @@ def test_localsearch_auto_build_cache_and_multiprocess_flock(tmp_path: Path) -> 
         "print(json.dumps({'so': str(so), 'colors': out.tolist()}))"
     )
     env = {**os.environ, "PYTHONPATH": f"{repo_root / 'src'}{os.pathsep}{repo_root}"}
-    procs = [
-        subprocess.Popen(
-            [sys.executable, "-P", "-c", worker_code, str(cold_dir)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=env,
-        )
-        for _ in range(6)
-    ]
+    procs = []
     outputs = []
-    for proc in procs:
-        stdout, stderr = proc.communicate(timeout=30)
-        assert proc.returncode == 0, stderr
-        outputs.append(stdout.strip())
+    # Fresh workers import the embedding stack as well as compiling the extension.
+    # Bound the whole batch without treating shared-runner startup as a benchmark.
+    deadline = time.monotonic() + 120
+    try:
+        for _ in range(6):
+            procs.append(subprocess.Popen(
+                [sys.executable, "-P", "-c", worker_code, str(cold_dir)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            ))
+        for proc in procs:
+            stdout, stderr = proc.communicate(timeout=max(0, deadline - time.monotonic()))
+            assert proc.returncode == 0, stderr
+            outputs.append(stdout.strip())
+    finally:
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+        for proc in procs:
+            proc.communicate(timeout=10)
 
     assert len(set(outputs)) == 1
     remaining_tmp = list(cold_dir.glob("*.tmp"))
