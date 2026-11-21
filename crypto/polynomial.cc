@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -217,37 +218,9 @@ absl::StatusOr<Polynomial<CoeffType>> Polynomial<CoeffType>::CreateFromProto(
   if (proto.encoded_coeffs().empty()) {
     return absl::InvalidArgumentError("Empty serialized polynomial.");
   }
-
-  absl::string_view bytes = proto.encoded_coeffs();
-  size_t expected_bits = static_cast<size_t>(len) * log_modulus;
-  size_t expected_bytes = (expected_bits + 7) / 8;
-  if (bytes.size() != expected_bytes) {
-    return absl::InvalidArgumentError("Unexpected serialized size.");
-  }
-
-  std::vector<CoeffType> coeffs;
-  coeffs.reserve(len);
-
-  size_t byte_idx = 0;
-  int bit_offset = 0;
-
-  for (int j = 0; j < len; ++j) {
-    CoeffType coeff = 0;
-    for (int i = 0; i < log_modulus; ++i) {
-      if (byte_idx >= bytes.size()) {
-        return absl::InvalidArgumentError("Serialized polynomial too small.");
-      }
-      uint8_t current_byte = bytes[byte_idx];
-      CoeffType bit = (current_byte >> bit_offset) & 1;
-      coeff |= (bit << i);
-      bit_offset++;
-      if (bit_offset == 8) {
-        bit_offset = 0;
-        byte_idx++;
-      }
-    }
-    coeffs.push_back(coeff);
-  }
+  ASSIGN_OR_RETURN(
+      std::vector<CoeffType> coeffs,
+      UnpackCoefficients(proto.encoded_coeffs(), len, log_modulus));
   return Polynomial::Create(std::move(coeffs));
 }
 
@@ -288,17 +261,20 @@ template <typename CoeffType>
 absl::StatusOr<Polynomial<CoeffType>> Polynomial<CoeffType>::Rescale(
     int log_current_modulus, int log_new_modulus) const {
   std::vector<CoeffType> result(Len());
-
-  absl::uint128 current_modulus = static_cast<absl::uint128>(CoeffType{1})
-                                  << log_current_modulus;
-  absl::uint128 new_modulus = static_cast<absl::uint128>(CoeffType{1})
-                              << log_new_modulus;
-  absl::uint128 half_current_modulus = current_modulus / 2;
-  for (int i = 0; i < Len(); ++i) {
-    result[i] = static_cast<CoeffType>(
-        (static_cast<absl::uint128>(coeffs_[i]) * new_modulus +
-         half_current_modulus) /
-        current_modulus);
+  if (log_current_modulus > log_new_modulus) {
+    const int shift = log_current_modulus - log_new_modulus;
+    const CoeffType half = CoeffType{1} << (shift - 1);
+    for (int i = 0; i < Len(); ++i) {
+      result[i] = static_cast<CoeffType>(
+          (static_cast<absl::uint128>(coeffs_[i]) + half) >> shift);
+    }
+  } else if (log_current_modulus < log_new_modulus) {
+    const int shift = log_new_modulus - log_current_modulus;
+    for (int i = 0; i < Len(); ++i) {
+      result[i] = coeffs_[i] << shift;
+    }
+  } else {
+    result = coeffs_;
   }
   return Polynomial::Create(std::move(result));
 }
@@ -565,27 +541,8 @@ absl::StatusOr<proto::Polynomial> Polynomial<CoeffType>::ToProto(
   if (log_modulus <= 0 || log_modulus > 8 * sizeof(CoeffType)) {
     return absl::InvalidArgumentError("Invalid log_modulus.");
   }
-  std::string bytes;
-  uint8_t current_byte = 0;
-  int bits_in_byte = 0;
-  for (CoeffType coeff : coeffs_) {
-    for (int i = 0; i < log_modulus; ++i) {
-      uint8_t bit = (coeff >> i) & 1;
-      current_byte |= (bit << bits_in_byte);
-      bits_in_byte++;
-      if (bits_in_byte == 8) {
-        bytes.push_back(current_byte);
-        current_byte = 0;
-        bits_in_byte = 0;
-      }
-    }
-  }
-  if (bits_in_byte > 0) {
-    bytes.push_back(current_byte);
-  }
-
   proto::Polynomial result;
-  result.set_encoded_coeffs(std::move(bytes));
+  result.set_encoded_coeffs(PackCoefficients(coeffs_, log_modulus));
   return result;
 }
 

@@ -15,6 +15,7 @@
 #include "crypto/matrix.h"
 
 #include <cstdint>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -131,6 +132,233 @@ TEST(CondensedMultiplyHighwayI32U64Test, Correctness) {
   ASSERT_OK_AND_ASSIGN(auto result, matrix.template Multiply<uint64_t>(vec));
 
   EXPECT_THAT(result, ElementsAre(16, 16));
+}
+
+// The condensed kernel must agree bit-for-bit (mod 2^64) with the scalar
+// sign-extending product on random and extreme operands. 7 rows exercises
+// both the blocked path and the single-row tail.
+TEST(CondensedMultiplyHighwayI32U64Test, MatchesScalarOnRandomAndExtremes) {
+  const int rows = 7;
+  const int cols = 64;
+  std::mt19937_64 rng(12345);
+
+  std::vector<std::vector<int32_t>> matrix_data(rows,
+                                                std::vector<int32_t>(cols));
+  std::vector<uint64_t> vec(cols);
+  for (int i = 0; i < rows; ++i) {
+    for (int j = 0; j < cols; ++j) {
+      matrix_data[i][j] = static_cast<int32_t>(rng());
+    }
+  }
+  for (int j = 0; j < cols; ++j) {
+    vec[j] = rng();
+  }
+  const int32_t m_extremes[] = {INT32_MIN, INT32_MAX, -1, 0, 1};
+  const uint64_t y_extremes[] = {0,
+                                 1,
+                                 UINT64_MAX,
+                                 (uint64_t{1} << 52) - 1,
+                                 uint64_t{1} << 31,
+                                 (uint64_t{1} << 32) - 1,
+                                 uint64_t{1} << 32,
+                                 uint64_t{1} << 63};
+  int k = 0;
+  for (int32_t m : m_extremes) {
+    for (uint64_t y : y_extremes) {
+      matrix_data[k % rows][k % cols] = m;
+      vec[k % cols] = y;
+      ++k;
+    }
+  }
+
+  ASSERT_OK_AND_ASSIGN(auto plain, Matrix<int32_t>::Create(matrix_data));
+  ASSERT_OK_AND_ASSIGN(auto condensed,
+                       Matrix<int32_t>::CreateCondensed(matrix_data));
+  ASSERT_OK_AND_ASSIGN(auto expected, plain.template Multiply<uint64_t>(vec));
+  ASSERT_OK_AND_ASSIGN(auto result,
+                       condensed.template Multiply<uint64_t>(vec));
+  EXPECT_EQ(result, expected);
+}
+
+TEST(CondensedMultiplyHighwayI32U64Test, MatchesScalarOnTiledLargeScale) {
+  const int rows = 128;
+  const int cols = 1024;
+  std::mt19937_64 rng(98765);
+
+  std::vector<std::vector<int32_t>> matrix_data(rows,
+                                                std::vector<int32_t>(cols));
+  std::vector<uint64_t> vec(cols);
+  for (int i = 0; i < rows; ++i) {
+    for (int j = 0; j < cols; ++j) {
+      matrix_data[i][j] = static_cast<int32_t>(rng());
+    }
+  }
+  for (int j = 0; j < cols; ++j) {
+    vec[j] = rng();
+  }
+  ASSERT_OK_AND_ASSIGN(auto plain, Matrix<int32_t>::Create(matrix_data));
+  ASSERT_OK_AND_ASSIGN(auto condensed,
+                       Matrix<int32_t>::CreateCondensed(matrix_data));
+  ASSERT_OK_AND_ASSIGN(auto expected, plain.template Multiply<uint64_t>(vec));
+  ASSERT_OK_AND_ASSIGN(auto result,
+                       condensed.template Multiply<uint64_t>(vec));
+  EXPECT_EQ(result, expected);
+}
+
+// Same check for the uint16 kernel: 7 rows covers the 4-row block and the
+// single-row tail, and the extremes hit every 16-bit field position.
+TEST(CondensedMultiplyHighwayU16U64Test, MatchesScalarOnRandomAndExtremes) {
+  const int rows = 7;
+  const int cols = 64;
+  std::mt19937_64 rng(54321);
+
+  std::vector<std::vector<uint16_t>> matrix_data(rows,
+                                                 std::vector<uint16_t>(cols));
+  std::vector<uint64_t> vec(cols);
+  for (int i = 0; i < rows; ++i) {
+    for (int j = 0; j < cols; ++j) {
+      matrix_data[i][j] = static_cast<uint16_t>(rng());
+    }
+  }
+  for (int j = 0; j < cols; ++j) {
+    vec[j] = rng();
+  }
+  const uint16_t m_extremes[] = {0, 1, 0x7FFF, 0x8000, 0xFFFF};
+  const uint64_t y_extremes[] = {0,
+                                 1,
+                                 UINT64_MAX,
+                                 (uint64_t{1} << 52) - 1,
+                                 uint64_t{1} << 31,
+                                 (uint64_t{1} << 32) - 1,
+                                 uint64_t{1} << 32,
+                                 uint64_t{1} << 63};
+  int k = 0;
+  for (uint16_t m : m_extremes) {
+    for (uint64_t y : y_extremes) {
+      matrix_data[k % rows][k % cols] = m;
+      vec[k % cols] = y;
+      ++k;
+    }
+  }
+
+  ASSERT_OK_AND_ASSIGN(auto plain, Matrix<uint16_t>::Create(matrix_data));
+  ASSERT_OK_AND_ASSIGN(auto condensed,
+                       Matrix<uint16_t>::CreateCondensed(matrix_data));
+  ASSERT_OK_AND_ASSIGN(auto expected, plain.template Multiply<uint64_t>(vec));
+  ASSERT_OK_AND_ASSIGN(auto result,
+                       condensed.template Multiply<uint64_t>(vec));
+  EXPECT_EQ(result, expected);
+}
+
+TEST(CondensedMultiplyHighwayU16U64Test,
+     MatchesScalarAcrossDimensionsAndQueryBitWidths) {
+  std::mt19937_64 rng(777777);
+  const int test_cols[] = {16, 32, 48, 64, 256, 512, 1024, 2048};
+  const int test_rows[] = {1, 2, 6, 15, 2048};
+
+  for (int cols : test_cols) {
+    for (int rows : test_rows) {
+      if (rows == 2048 && cols != 256 && cols != 2048) {
+        continue;
+      }
+      std::vector<std::vector<uint16_t>> matrix_data(
+          rows, std::vector<uint16_t>(cols));
+      for (int i = 0; i < rows; ++i) {
+        for (int j = 0; j < cols; ++j) {
+          matrix_data[i][j] = static_cast<uint16_t>(rng());
+        }
+      }
+      // Inject extreme uint16_t values including 0, 0x7FFF, 0x8000, 0xFFFF.
+      const uint16_t m_extremes[] = {0, 1, 0x7FFF, 0x8000, 0xFFFF};
+      for (int e = 0; e < 5; ++e) {
+        matrix_data[e % rows][e % cols] = m_extremes[e];
+      }
+
+      ASSERT_OK_AND_ASSIGN(auto plain, Matrix<uint16_t>::Create(matrix_data));
+      ASSERT_OK_AND_ASSIGN(auto condensed,
+                           Matrix<uint16_t>::CreateCondensed(matrix_data));
+
+      // 1. Arbitrary 64-bit vector (5-digit general path).
+      std::vector<uint64_t> vec64(cols);
+      for (int j = 0; j < cols; ++j) {
+        vec64[j] = rng();
+      }
+      vec64[0] = 0;
+      vec64[1 % cols] = UINT64_MAX;
+      vec64[2 % cols] = (uint64_t{1} << 63);
+      ASSERT_OK_AND_ASSIGN(auto expected64,
+                           plain.template Multiply<uint64_t>(vec64));
+      ASSERT_OK_AND_ASSIGN(auto result64,
+                           condensed.template Multiply<uint64_t>(vec64));
+      EXPECT_EQ(result64, expected64)
+          << "Mismatch on 64-bit vec at rows=" << rows << " cols=" << cols;
+
+      // 2. 52-bit RLWE vector (4-digit path).
+      std::vector<uint64_t> vec52(cols);
+      for (int j = 0; j < cols; ++j) {
+        vec52[j] = rng() & ((uint64_t{1} << 52) - 1);
+      }
+      vec52[0] = (uint64_t{1} << 52) - 1;
+      ASSERT_OK_AND_ASSIGN(auto expected52,
+                           plain.template Multiply<uint64_t>(vec52));
+      ASSERT_OK_AND_ASSIGN(auto result52,
+                           condensed.template Multiply<uint64_t>(vec52));
+      EXPECT_EQ(result52, expected52)
+          << "Mismatch on 52-bit vec at rows=" << rows << " cols=" << cols;
+
+      // 3. 40-bit modulus-switched selector shifted left by 12 (3-digit path).
+      std::vector<uint64_t> vec40(cols);
+      for (int j = 0; j < cols; ++j) {
+        vec40[j] = (rng() & ((uint64_t{1} << 40) - 1)) << 12;
+      }
+      vec40[0] = 0;
+      vec40[1 % cols] = ((uint64_t{1} << 40) - 1) << 12;
+      vec40[2 % cols] = uint64_t{8192} << 12;
+      ASSERT_OK_AND_ASSIGN(auto expected40,
+                           plain.template Multiply<uint64_t>(vec40));
+      ASSERT_OK_AND_ASSIGN(auto result40,
+                           condensed.template Multiply<uint64_t>(vec40));
+      EXPECT_EQ(result40, expected40)
+          << "Mismatch on 40-bit shifted vec at rows=" << rows
+          << " cols=" << cols;
+    }
+  }
+}
+
+// MultiplyUint16 with 42-bit selectors (3 digits, exact modulo 2^52) and
+// centered entries m - 2^15, across 64-column int32 flush boundaries.
+TEST(CondensedMultiplyHighwayU16U64Test, CenteredAnd42BitSelectorsModQ) {
+  std::mt19937_64 rng(4242);
+  constexpr uint64_t kMask52 = (uint64_t{1} << 52) - 1;
+  for (int cols : {32, 64, 96, 4096, 8224}) {
+    const int rows = 5;
+    std::vector<std::vector<uint16_t>> matrix_data(rows,
+                                                   std::vector<uint16_t>(cols));
+    for (auto& row : matrix_data)
+      for (auto& m : row) m = static_cast<uint16_t>(rng());
+    matrix_data[0].assign(cols, 0xFFFF);
+    matrix_data[1].assign(cols, 0);
+    std::vector<uint64_t> vec(cols);
+    for (auto& y : vec) y = (rng() & ((uint64_t{1} << 42) - 1)) << 10;
+    vec[0] = kMask52 & ~uint64_t{0x3FF};
+    ASSERT_OK_AND_ASSIGN(auto condensed,
+                         Matrix<uint16_t>::CreateCondensed(matrix_data));
+    for (bool centered : {false, true}) {
+      ASSERT_OK_AND_ASSIGN(auto result,
+                           condensed.MultiplyUint16(vec, centered, 52));
+      for (int i = 0; i < rows; ++i) {
+        uint64_t expected = 0;
+        for (int j = 0; j < cols; ++j) {
+          const int64_t m = matrix_data[i][j] - (centered ? 0x8000 : 0);
+          expected += static_cast<uint64_t>(m) * vec[j];
+        }
+        EXPECT_EQ(result[i] & kMask52, expected & kMask52)
+            << "row " << i << " cols " << cols << " centered " << centered;
+      }
+    }
+  }
+  ASSERT_OK_AND_ASSIGN(auto plain, Matrix<uint16_t>::Create(1, 32));
+  EXPECT_FALSE(plain.MultiplyUint16(std::vector<uint64_t>(32), false, 52).ok());
 }
 
 TEST(CondensedMultiplyHighwayU8U64Test, Correctness) {

@@ -208,8 +208,8 @@ BENCHMARK(BM_MatrixMultiply_I32_U64);
 BENCHMARK(BM_MatrixSum_U64_U64);
 BENCHMARK(BM_MatrixMultiply_U64_U64);
 
-// blaze run -c opt --dynamic_mode=off
-// //privacy/private_membership/rlwe/v2/crypto:matrix_benchmark --
+// bazel run -c opt
+// //crypto:matrix_benchmark --
 // --benchmark_filter=all --rows=300000 --cols=3000
 
 void BM_MatrixMultiplyCondensed_U8_U64(benchmark::State& state) {

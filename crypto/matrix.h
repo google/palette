@@ -20,6 +20,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/types/span.h"
 
 namespace private_membership {
 namespace rlwe {
@@ -86,6 +87,15 @@ class Matrix {
   template <typename OutputType, typename VecType>
   absl::StatusOr<std::vector<OutputType>> Multiply(
       const std::vector<VecType>& vec) const;
+
+  // Condensed uint16_t matrices only: like Multiply<uint64_t>, but returning
+  // results only modulo 2^result_bits and, if `centered`, multiplying every
+  // entry m as m - 2^15 (no 2^15 * sum(vec) bias). result_bits <= 52 lets
+  // query scalars that are multiples of 2^10 below 2^52 (42-bit selectors)
+  // use the 3-digit kernel. `vec` may be shorter than the columns (the rest
+  // is zero), so callers need not copy it into a padded buffer.
+  absl::StatusOr<std::vector<uint64_t>> MultiplyUint16(
+      absl::Span<const uint64_t> vec, bool centered, int result_bits) const;
 
   // Returns the number of rows in the matrix.
   int Rows() const { return rows_; }
@@ -171,6 +181,10 @@ absl::StatusOr<std::vector<OutputType>> Matrix<CoeffType>::Multiply(
         "Vector size must match the number of matrix columns.");
   }
   if (is_condensed_) {
+    if constexpr (std::is_same_v<VecType, uint64_t> &&
+                  std::is_same_v<OutputType, uint64_t>) {
+      return CondensedMultiply(vec);
+    }
     std::vector<uint64_t> vec_u64(vec.begin(), vec.end());
     auto result_u64_or = CondensedMultiply(vec_u64);
     if (!result_u64_or.ok()) {

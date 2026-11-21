@@ -238,8 +238,8 @@ void BM_PolynomialMultipleMultFftSpecificBits(benchmark::State& state) {
 BENCHMARK(BM_PolynomialMultFftSpecificBits);
 BENCHMARK(BM_PolynomialMultipleMultFftSpecificBits);
 
-// blaze run -c opt --dynamic_mode=off
-// //privacy/private_membership/rlwe/v2/crypto:polynomial_benchmark --
+// bazel run -c opt
+// //crypto:polynomial_benchmark --
 // --benchmark_filter=all
 
 }  // namespace

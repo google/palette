@@ -15,7 +15,10 @@
 #ifndef CRYPTO_PIR_PIR_PARAMS_H_
 #define CRYPTO_PIR_PIR_PARAMS_H_
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "crypto/encryption.h"
@@ -103,6 +106,18 @@ class PirParams {
   const int interpolation_degree_;
   const int entry_size_multiple_;
 };
+
+// Rows [first, last) of row stripe `stripe` out of `num_stripes` for a table of
+// `rows` rows, splitting its ceil(rows / d) d-row blocks as evenly as possible
+// (stripe 0 is never empty). Empty when first == last.
+inline std::pair<size_t, size_t> RowStripe(size_t rows, size_t d, size_t stripe,
+                                           size_t num_stripes) {
+  const size_t blocks = (rows + d - 1) / d;
+  auto edge = [&](size_t s) {
+    return std::min(rows, (s * blocks + num_stripes - 1) / num_stripes * d);
+  };
+  return {edge(stripe), edge(stripe + 1)};
+}
 
 extern template class PirParams<uint32_t>;
 extern template class PirParams<uint64_t>;
@@ -205,6 +220,10 @@ struct PirRequest {
 
   // The key used for packing..
   std::vector<Polynomial<CoeffType>> packing_key;
+
+  // Optional pointer to all colors' Stage 1 query vectors for cross-color
+  // response servers.
+  const std::vector<std::vector<CoeffType>>* color_queries = nullptr;
 };
 
 // A response object containing the result of the PIR query.
@@ -214,6 +233,157 @@ struct PirResponse {
   // client's secret key.
   std::vector<RlweCiphertext<CoeffType>> ciphertexts;
 };
+
+// One color's disjoint coefficient interval [offset, offset + rows) inside a
+// degree-d grouped selector encryption.
+struct SelectorSliceSpec {
+  size_t slot = 0;
+  size_t offset = 0;
+  size_t rows = 0;
+};
+
+// A group of whole colors packed into one degree-d selector encryption, or a
+// single color taller than d spread over `num_samples` = ceil(rows / d) RLWE
+// samples (offset 0) under the same secret.
+struct SelectorGroupPlan {
+  size_t group_index = 0;
+  size_t total_rows = 0;
+  std::vector<SelectorSliceSpec> slices;
+  size_t num_samples = 1;
+};
+
+// Greedily partitions consecutive colors with row counts `rows_per_slot` into
+// whole-color groups of total height <= `ring_degree`; a color taller than
+// `ring_degree` gets a multi-sample group of its own.
+inline absl::StatusOr<std::vector<SelectorGroupPlan>> BuildSelectorGroupPlans(
+    const std::vector<int>& rows_per_slot, size_t ring_degree = 2048) {
+  if (rows_per_slot.empty() || ring_degree == 0) {
+    return absl::InvalidArgumentError(
+        "rows_per_slot and ring_degree must be positive.");
+  }
+  std::vector<SelectorGroupPlan> groups;
+  SelectorGroupPlan current;
+  size_t offset = 0;
+  auto flush = [&] {
+    current.group_index = groups.size();
+    current.total_rows = offset;
+    groups.push_back(std::move(current));
+    current = SelectorGroupPlan{};
+    offset = 0;
+  };
+  for (size_t slot = 0; slot < rows_per_slot.size(); ++slot) {
+    if (rows_per_slot[slot] <= 0) {
+      return absl::InvalidArgumentError("Each slot row count must be positive.");
+    }
+    const size_t r = static_cast<size_t>(rows_per_slot[slot]);
+    const bool tall = r > ring_degree;
+    if (!current.slices.empty() && (tall || offset + r > ring_degree)) flush();
+    current.slices.push_back(SelectorSliceSpec{slot, offset, r});
+    offset += r;
+    if (tall) {
+      current.num_samples = (r + ring_degree - 1) / ring_degree;
+      flush();
+    }
+  }
+  if (!current.slices.empty()) flush();
+  return groups;
+}
+
+// Current Palette profile; heights are physical rows after bundling.
+inline constexpr char kPaletteProfileId[] = "centered-g17-q40_42-a25_26-b18-v1";
+inline int AutoSelectorBits(size_t max_rows) { return max_rows > 4096 ? 42 : 40; }
+inline int AutoResponseMaskBits(size_t max_rows) { return max_rows > 32768 ? 26 : 25; }
+inline size_t PaletteResponseBytes(size_t max_rows) {
+  return 2048 * (AutoResponseMaskBits(max_rows) + 18) / 8;
+}
+
+// LWE outputs a response block spends on a row of `row_u16` words: all row
+// widths share d-word response blocks continuously across colors, so a batch of
+// P colors takes n_resp = ceil(P * d_row / d) response ciphertexts.
+inline size_t PackedRowWords(size_t row_u16, size_t /*d*/ = 2048) {
+  return row_u16;
+}
+
+// Plaintext row bundling: `bundle` consecutive logical rows of `row_u16` words
+// form one physical PIR row of bundle * row_u16 words, the trailing partial
+// bundle zero-padded. The client selects physical row target / bundle and keeps
+// its words [(target % bundle) * row_u16, +row_u16). Logical rows are
+// `src_stride` words apart, physical rows `dst_stride`.
+inline std::vector<uint16_t> BundleRows(const std::vector<uint16_t>& logical,
+                                        size_t rows, size_t src_stride,
+                                        size_t row_u16, size_t bundle,
+                                        size_t dst_stride) {
+  std::vector<uint16_t> phys((rows + bundle - 1) / bundle * dst_stride, 0);
+  for (size_t r = 0; r < rows; ++r) {
+    std::copy_n(logical.begin() + r * src_stride, row_u16,
+                phys.begin() + r / bundle * dst_stride + r % bundle * row_u16);
+  }
+  return phys;
+}
+
+// Exact wire bytes of one batch request (four 52-bit packing key polynomials,
+// one selector word per physical row, one height-dependent response per block) over
+// colors of `rows` logical rows of `row_u16` words bundled by `bundle`, with
+// `selector_bits` (0: AutoSelectorBits of the tallest physical color).
+inline size_t BundledWireBytes(const std::vector<int>& rows, size_t row_u16,
+                               size_t bundle, int selector_bits,
+                               size_t* responses = nullptr) {
+  constexpr size_t kD = 2048, kKeyBytes = 4 * (kD * 52 / 8);
+  size_t max_phys = 0;
+  for (int r : rows) max_phys = std::max<size_t>(max_phys, (r + bundle - 1) / bundle);
+  const size_t bits = selector_bits ? selector_bits : AutoSelectorBits(max_phys);
+  size_t upload = kKeyBytes;
+  for (int r : rows) upload += ((r + bundle - 1) / bundle * bits + 7) / 8;
+  const size_t n_resp =
+      (rows.size() * PackedRowWords(bundle * row_u16, kD) + kD - 1) / kD;
+  if (responses != nullptr) *responses = n_resp;
+  return upload + n_resp * PaletteResponseBytes(max_phys);
+}
+
+// The bundle factor in [1, 64] minimizing BundledWireBytes, ties broken toward
+// fewer responses and then smaller bundles; 1 when no color exceeds 2048 rows.
+inline size_t ChooseBundleFactor(const std::vector<int>& rows, size_t row_u16,
+                                 int selector_bits = 0) {
+  const size_t max_rows = *std::max_element(rows.begin(), rows.end());
+  if (max_rows <= 2048) return 1;
+  size_t best = 1, best_bytes = SIZE_MAX, best_resp = SIZE_MAX;
+  for (size_t bundle = 1; bundle <= std::min<size_t>(64, max_rows); ++bundle) {
+    size_t resp;
+    const size_t bytes =
+        BundledWireBytes(rows, row_u16, bundle, selector_bits, &resp);
+    if (bytes < best_bytes || (bytes == best_bytes && resp < best_resp)) {
+      best = bundle, best_bytes = bytes, best_resp = resp;
+    }
+  }
+  return best;
+}
+
+// Computes the signed negacyclic rotation X^{-offset} * group_mask(X) mod
+// (X^d + 1), whose first R_i negacyclic-matrix rows (for offset + R_i <= d)
+// equal the extraction rows [offset, offset + R_i) of `group_mask`'s
+// negacyclic matrix.
+template <typename CoeffType>
+absl::StatusOr<Polynomial<CoeffType>> RotateGroupMaskForInterval(
+    const Polynomial<CoeffType>& group_mask, size_t offset,
+    CoeffType modulus) {
+  const auto& src = group_mask.Coeffs();
+  const size_t d = src.size();
+  if (offset >= d) {
+    return absl::InvalidArgumentError("Interval offset must be < ring degree.");
+  }
+  if (offset == 0) {
+    return group_mask;
+  }
+  std::vector<CoeffType> rotated(d, 0);
+  for (size_t r = 0; r < d - offset; ++r) {
+    rotated[r] = src[r + offset];
+  }
+  for (size_t r = d - offset; r < d; ++r) {
+    const CoeffType val = src[r + offset - d];
+    rotated[r] = (val == 0) ? 0 : (modulus - val);
+  }
+  return Polynomial<CoeffType>::Create(std::move(rotated));
+}
 
 }  // namespace v2
 }  // namespace rlwe

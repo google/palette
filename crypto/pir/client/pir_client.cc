@@ -14,6 +14,7 @@
 
 #include "crypto/pir/client/pir_client.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -49,13 +50,15 @@ PirClient<CoeffType>::Create(
                    SampleSecretKey(params.RlweParameters(), *prng));
   const int d = params.RlweParameters().Degree();
   ASSIGN_OR_RETURN(
-      auto ctx,
-      Context::CreateForTernary(absl::bit_width(static_cast<uint32_t>(d)) - 1));
-  ASSIGN_OR_RETURN(auto secret_key_ntt,
-                   secret_key.ToNtt(ctx, /*is_ternary=*/true));
+      auto fft_ctx,
+      FftContext::Create(absl::bit_width(static_cast<uint32_t>(d)) - 1));
+  // The ternary key {0, 1, q - 1} is -1, 0, 1 as 2-bit two's complement.
+  ASSIGN_OR_RETURN(auto secret_key_fft,
+                   FftPolynomial::Create(secret_key, *fft_ctx, /*bits=*/2,
+                                         /*is_signed=*/true));
   return absl::WrapUnique(new PirClient<CoeffType>(
       params, std::move(a_component_prng), std::move(prng),
-      std::move(secret_key), std::move(ctx), std::move(secret_key_ntt)));
+      std::move(secret_key), std::move(fft_ctx), std::move(secret_key_fft)));
 }
 
 template <typename CoeffType>
@@ -108,9 +111,9 @@ PirClient<CoeffType>::CreateFirstDimensionQueryForVector(
   const int num_samples = vec.size() / d;
   ASSIGN_OR_RETURN(auto a_first, SampleAComponents(rlwe_params, num_samples,
                                                    *a_component_prng_));
-  ASSIGN_OR_RETURN(
-      auto rlwe_samples,
-      GenerateRlweSamples(rlwe_params, secret_key_ntt_, a_first, *prng_, ctx_));
+  ASSIGN_OR_RETURN(auto rlwe_samples,
+                   GenerateRlweSamples(rlwe_params, secret_key_fft_, a_first,
+                                       *prng_, *fft_ctx_));
 
   std::vector<CoeffType> query;
   query.reserve(vec.size());
@@ -126,42 +129,93 @@ PirClient<CoeffType>::CreateFirstDimensionQueryForVector(
 }
 
 template <typename CoeffType>
-absl::StatusOr<std::vector<CoeffType>>
-PirClient<CoeffType>::CreateFirstDimensionQuery(const int index) const {
+absl::StatusOr<std::vector<CoeffType>> PirClient<CoeffType>::EncryptOneHot(
+    const int rows, const int index, ::rlwe::SecurePrng& mask_prng) const {
+  if (rows <= 0 || index < 0 || index >= rows) {
+    return absl::InvalidArgumentError("Selector index out of bounds.");
+  }
   const auto& rlwe_params = params_.RlweParameters();
   const int d = rlwe_params.Degree();
-  const int t = params_.InterpolationDegree();
-
-  const int entries_per_row = t;
-  const int row_index = index / entries_per_row;
-  const int i = row_index / d;
-  const int j = row_index % d;
-
-  const int r = params_.InterpolatedRows();
-  const int num_samples = params_.NumFirstDimSamples();
-  ASSIGN_OR_RETURN(auto a_first, SampleAComponents(rlwe_params, num_samples,
-                                                   *a_component_prng_));
-  ASSIGN_OR_RETURN(
-      auto rlwe_samples,
-      GenerateRlweSamples(rlwe_params, secret_key_ntt_, a_first, *prng_, ctx_));
+  const int num_samples = (rows + d - 1) / d;
+  ASSIGN_OR_RETURN(auto a_first,
+                   SampleAComponents(rlwe_params, num_samples, mask_prng));
+  ASSIGN_OR_RETURN(auto rlwe_samples,
+                   GenerateRlweSamples(rlwe_params, secret_key_fft_, a_first,
+                                       *prng_, *fft_ctx_));
 
   std::vector<CoeffType> query;
-  query.reserve(r);
-
+  query.reserve(rows);
   for (int idx = 0; idx < num_samples; ++idx) {
     std::vector<CoeffType> message(d, 0);
-    if (idx == i) {
-      message[j] = 1;
+    if (idx == index / d) {
+      message[index % d] = 1;
     }
     ASSIGN_OR_RETURN(
         auto ct, EncryptFromRlweSample(rlwe_params, params_.PlaintextModulus(),
                                        rlwe_samples[idx], message));
-    const int count = std::min(d, r - idx * d);
+    const int count = std::min(d, rows - idx * d);
     query.insert(query.end(), ct.b.Coeffs().begin(),
                  ct.b.Coeffs().begin() + count);
   }
-
   return query;
+}
+
+template <typename CoeffType>
+absl::StatusOr<std::vector<CoeffType>>
+PirClient<CoeffType>::CreateFirstDimensionQuery(
+    const int index, ::rlwe::SecurePrng* mask_prng) const {
+  return EncryptOneHot(
+      params_.InterpolatedRows(), index / params_.InterpolationDegree(),
+      mask_prng == nullptr ? *a_component_prng_ : *mask_prng);
+}
+
+template <typename CoeffType>
+absl::StatusOr<std::vector<CoeffType>>
+PirClient<CoeffType>::CreateMultiSampleSelector(
+    const int rows, const int index, ::rlwe::SecurePrng* mask_prng) const {
+  if (params_.InterpolationDegree() != 1 || mask_prng == nullptr) {
+    return absl::InvalidArgumentError("Invalid t=1 multi-sample selector.");
+  }
+  return EncryptOneHot(rows, index, *mask_prng);
+}
+
+template <typename CoeffType>
+absl::StatusOr<std::vector<CoeffType>>
+PirClient<CoeffType>::CreateGroupedSelector(
+    const std::vector<SelectorSliceSpec>& slices,
+    const std::vector<int>& target_indices,
+    ::rlwe::SecurePrng* mask_prng) const {
+  if (params_.InterpolationDegree() != 1 || mask_prng == nullptr ||
+      slices.empty() || slices.size() != target_indices.size()) {
+    return absl::InvalidArgumentError("Invalid grouped t=1 selector arguments.");
+  }
+  const auto& rlwe_params = params_.RlweParameters();
+  const size_t d = static_cast<size_t>(rlwe_params.Degree());
+  if (slices.size() == 1 && slices[0].offset == 0 && slices[0].rows > d) {
+    return CreateMultiSampleSelector(static_cast<int>(slices[0].rows),
+                                     target_indices[0], mask_prng);
+  }
+  std::vector<CoeffType> message(d, 0);
+  for (size_t k = 0; k < slices.size(); ++k) {
+    const auto& s = slices[k];
+    const int target = target_indices[k];
+    if (s.rows == 0 || target < 0 || static_cast<size_t>(target) >= s.rows ||
+        s.offset + s.rows > d ||
+        (k > 0 && s.offset < slices[k - 1].offset + slices[k - 1].rows)) {
+      return absl::InvalidArgumentError(
+          "Grouped selector slices must be non-empty, disjoint, and fit in d.");
+    }
+    message[s.offset + static_cast<size_t>(target)] = 1;
+  }
+  ASSIGN_OR_RETURN(auto a_group,
+                   SampleAComponents(rlwe_params, /*num_samples=*/1, *mask_prng));
+  ASSIGN_OR_RETURN(auto rlwe_samples,
+                   GenerateRlweSamples(rlwe_params, secret_key_fft_, a_group,
+                                       *prng_, *fft_ctx_));
+  ASSIGN_OR_RETURN(
+      auto ct, EncryptFromRlweSample(rlwe_params, params_.PlaintextModulus(),
+                                     rlwe_samples[0], message));
+  return ct.b.Coeffs();
 }
 
 template <typename CoeffType>
@@ -180,8 +234,8 @@ PirClient<CoeffType>::CreateSecondDimensionQuery(const int index) const {
       std::vector<Polynomial<CoeffType>> a_second,
       SampleAComponents(rlwe_params, num_samples, *a_component_prng_));
   ASSIGN_OR_RETURN(std::vector<RlweSample<CoeffType>> rlwe_samples,
-                   GenerateRlweSamples(rlwe_params, secret_key_ntt_, a_second,
-                                       *prng_, ctx_));
+                   GenerateRlweSamples(rlwe_params, secret_key_fft_, a_second,
+                                       *prng_, *fft_ctx_));
 
   std::vector<CoeffType> message(d, 0);
   const int second_dim_shift = (2 * d / t) * col_index;
@@ -215,17 +269,17 @@ PirClient<CoeffType>::CreateSecondDimensionQuery(const int index) const {
 
 template <typename CoeffType>
 absl::StatusOr<std::vector<Polynomial<CoeffType>>>
-PirClient<CoeffType>::CreatePackingKey() const {
+PirClient<CoeffType>::CreatePackingKey(::rlwe::SecurePrng* mask_prng) const {
   const auto& rlwe_params = params_.RlweParameters();
   const int d = rlwe_params.Degree();
 
   const int num_samples = 2 * params_.PackGadgetParams().num_digits;
   ASSIGN_OR_RETURN(
       std::vector<Polynomial<CoeffType>> a_pack,
-      SampleAComponents(rlwe_params, num_samples, *a_component_prng_));
-  ASSIGN_OR_RETURN(
-      std::vector<RlweSample<CoeffType>> rlwe_samples,
-      GenerateRlweSamples(rlwe_params, secret_key_ntt_, a_pack, *prng_, ctx_));
+      SampleAComponents(rlwe_params, num_samples, *(mask_prng == nullptr ? a_component_prng_.get() : mask_prng)));
+  ASSIGN_OR_RETURN(std::vector<RlweSample<CoeffType>> rlwe_samples,
+                   GenerateRlweSamples(rlwe_params, secret_key_fft_, a_pack,
+                                       *prng_, *fft_ctx_));
 
   ASSIGN_OR_RETURN(Polynomial<CoeffType> sk_g, secret_key_.Automorph(5));
   ASSIGN_OR_RETURN(Polynomial<CoeffType> sk_h,
@@ -259,7 +313,7 @@ PirClient<CoeffType>::CreatePackingKey() const {
 
 template <typename CoeffType>
 absl::StatusOr<std::vector<CoeffType>> PirClient<CoeffType>::ProcessResponse(
-    const PirResponse<CoeffType>& response) const {
+    const PirResponse<CoeffType>& response, std::vector<int64_t>* noise) const {
   const int entry_size_multiple = params_.EntrySizeMultiple();
   if (response.ciphertexts.size() != entry_size_multiple) {
     return absl::InvalidArgumentError(
@@ -273,7 +327,8 @@ absl::StatusOr<std::vector<CoeffType>> PirClient<CoeffType>::ProcessResponse(
     ASSIGN_OR_RETURN(std::vector<CoeffType> shard_decrypted,
                      DecryptAfterModulusSwitch(
                          params_.RlweParameters(), params_.PlaintextModulus(),
-                         response.ciphertexts[k], secret_key_ntt_, ctx_));
+                         response.ciphertexts[k], secret_key_fft_, *fft_ctx_,
+                         noise));
     decrypted_message.insert(decrypted_message.end(), shard_decrypted.begin(),
                              shard_decrypted.end());
   }

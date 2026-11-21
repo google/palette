@@ -1,16 +1,31 @@
 #!/usr/bin/env python3
+
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Runs VPIR metrics benchmark across 1GB, 2GB, and 4GB database sizes and prints formatted table."""
 
 #
 # To compile the binary with AVX512 and AVX2 hardware acceleration:
-# blaze build -c opt --copt=-march=skylake-avx512 //privacy/private_membership/rlwe/v2/crypto/vpir/benchmarking:vpir_metrics_tool
+# bazel build -c opt --copt=-march=skylake-avx512 //crypto/vpir/benchmarking:vpir_metrics_tool
+# (run this script from the directory that holds MODULE.bazel)
 #
 
 import os
 import subprocess
-import sys
 import time
-from typing import Any, Dict
+from typing import Any
 
 BASE_CONFIGS = [
     # ("64MB_Ell16_n2048", 2048, 16),
@@ -27,9 +42,9 @@ for base_label, n, ell in BASE_CONFIGS:
 
 version_tag = "v20"
 
-LOG_FILE = f"privacy/private_membership/rlwe/v2/crypto/vpir/benchmarking/logs/{version_tag}/vpir_suite_metrics.log"
-SUMMARY_FILE = f"privacy/private_membership/rlwe/v2/crypto/vpir/benchmarking/logs/{version_tag}/vpir_suite_summary.txt"
-BINARY = "blaze-bin/privacy/private_membership/rlwe/v2/crypto/vpir/benchmarking/vpir_metrics_tool"
+LOG_FILE = f"crypto/vpir/benchmarking/logs/{version_tag}/vpir_suite_metrics.log"
+SUMMARY_FILE = f"crypto/vpir/benchmarking/logs/{version_tag}/vpir_suite_summary.txt"
+BINARY = "bazel-bin/crypto/vpir/benchmarking/vpir_metrics_tool"
 
 
 def format_bytes(b):
@@ -167,6 +182,7 @@ def main():
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        check=False,
     )
     elapsed = time.time() - start_t
     if proc.returncode != 0:
@@ -189,7 +205,7 @@ def main():
     return
 
   results = []
-  cur_res: Dict[str, Any] = {}
+  cur_res: dict[str, Any] = {}
   with open(LOG_FILE, "r") as f:
     for line in f:
       line = line.strip()

@@ -57,6 +57,15 @@ absl::StatusOr<Polynomial<CoeffType>> MultiplyByXPower(
   return Polynomial<CoeffType>::Create(result);
 }
 
+// Digit width of the f64 FFT inner products: 20 bits, lowered when the
+// accumulated products of `num_polys` polynomials of length `len` could
+// exceed the 53-bit mantissa.
+int InnerProductChunkBits(int num_polys, int len) {
+  int max_allowed_chunk = static_cast<int>(
+      (53.0 - std::log2(num_polys) - std::log2(len)) / 2.0);
+  return std::min(20, max_allowed_chunk);
+}
+
 template <typename CoeffType>
 absl::StatusOr<Polynomial<CoeffType>> InnerProduct(
     const std::vector<Polynomial<CoeffType>>& a,
@@ -66,11 +75,9 @@ absl::StatusOr<Polynomial<CoeffType>> InnerProduct(
   if (a.size() != b.size() || a.empty()) {
     return absl::InvalidArgumentError("InnerProduct: size mismatch or empty");
   }
-  int max_allowed_chunk = static_cast<int>(
-      (53.0 - std::log2(a.size()) - std::log2(a[0].Len())) / 2.0);
-  int chunk_bits = std::min(20, max_allowed_chunk);
-  return Polynomial<CoeffType>::InnerProductFft(a, b, ctx, a_bits, b_bits,
-                                                chunk_bits, a_is_signed);
+  return Polynomial<CoeffType>::InnerProductFft(
+      a, b, ctx, a_bits, b_bits, InnerProductChunkBits(a.size(), a[0].Len()),
+      a_is_signed);
 }
 
 // Computes 5^k % (2n)
@@ -103,20 +110,30 @@ absl::Status EvaluateNttInPlace(std::vector<Polynomial<CoeffType>>& c) {
     }
   }
 
-  // 2) Iterative FFT stages
+  // 2) Iterative FFT stages in-place (zero per-butterfly allocations).
+  std::vector<CoeffType> b_tmp(d);
   for (int len = 2; len <= d; len *= 2) {
     int half = len / 2;
     int step = d / len;
     for (int i = 0; i < d; i += len) {
       for (int j = 0; j < half; ++j) {
-        Polynomial<CoeffType> u = c[i + j];
-        // Multiply c[i + j + half] by the twiddle factor omega^j = X^{2 * j *
-        // step}
-        ASSIGN_OR_RETURN(Polynomial<CoeffType> v,
-                         MultiplyByXPower(c[i + j + half], 2 * j * step));
-        ASSIGN_OR_RETURN(c[i + j], u.Add(v));
-        ASSIGN_OR_RETURN(Polynomial<CoeffType> v_neg, v.Negate());
-        ASSIGN_OR_RETURN(c[i + j + half], u.Add(v_neg));
+        const int power = 2 * j * step;
+        CoeffType* __restrict u_ptr = c[i + j].MutableCoeffs().data();
+        CoeffType* __restrict b_ptr = c[i + j + half].MutableCoeffs().data();
+        std::copy_n(b_ptr, d, b_tmp.data());
+        const CoeffType* __restrict bt = b_tmp.data();
+        for (int m = 0; m < power; ++m) {
+          const CoeffType u_val = u_ptr[m];
+          const CoeffType v_val = -bt[d - power + m];
+          u_ptr[m] = u_val + v_val;
+          b_ptr[m] = u_val - v_val;
+        }
+        for (int m = power; m < d; ++m) {
+          const CoeffType u_val = u_ptr[m];
+          const CoeffType v_val = bt[m - power];
+          u_ptr[m] = u_val + v_val;
+          b_ptr[m] = u_val - v_val;
+        }
       }
     }
   }
@@ -446,12 +463,36 @@ PreprocessMatrixPack(const RlweParams<CoeffType>& params,
 }
 
 template <typename CoeffType>
+absl::StatusOr<ChunkedFft> TVecHFft(
+    const std::vector<Polynomial<CoeffType>>& t_vec_h,
+    const GadgetParams& gadget_params, FftContext& ctx) {
+  if (t_vec_h.empty()) {
+    return absl::InvalidArgumentError("t_vec_h must not be empty.");
+  }
+  return Polynomial<CoeffType>::ToChunkedFft(
+      t_vec_h, ctx, gadget_params.log_digit,
+      InnerProductChunkBits(t_vec_h.size(), t_vec_h[0].Len()),
+      /*u_is_signed=*/true);
+}
+
+template <typename CoeffType>
+absl::StatusOr<ChunkedFft> YVecHFft(
+    const RlweParams<CoeffType>& params,
+    const std::vector<Polynomial<CoeffType>>& y_vec_h, FftContext& ctx) {
+  if (y_vec_h.empty()) {
+    return absl::InvalidArgumentError("y_vec_h must not be empty.");
+  }
+  return Polynomial<CoeffType>::ToChunkedFft(
+      y_vec_h, ctx, params.LogModulus(),
+      InnerProductChunkBits(y_vec_h.size(), y_vec_h[0].Len()),
+      /*u_is_signed=*/false);
+}
+
+template <typename CoeffType>
 absl::StatusOr<RlweCiphertext<CoeffType>> FinalizeMatrixPack(
     const RlweParams<CoeffType>& params, const std::vector<CoeffType>& b,
-    const std::vector<CoeffType>& b_agg_partial,
-    const std::vector<Polynomial<CoeffType>>& y_vec_h,
-    const std::vector<Polynomial<CoeffType>>& t_vec_h,
-    const Polynomial<CoeffType>& a_tilde_agg, const GadgetParams& gadget_params,
+    const std::vector<CoeffType>& b_agg_partial, const ChunkedFft& y_vec_h_fft,
+    const ChunkedFft& t_vec_h_fft, const Polynomial<CoeffType>& a_tilde_agg,
     FftContext& ctx) {
   int d = b.size();
 
@@ -459,23 +500,35 @@ absl::StatusOr<RlweCiphertext<CoeffType>> FinalizeMatrixPack(
     return absl::InvalidArgumentError("b_agg_partial size mismatch.");
   }
 
-  // Incorporate b_agg_partial into b_agg
-  std::vector<CoeffType> b_coeffs = b;
-  for (int m = 0; m < d; ++m) {
-    b_coeffs[m] += b_agg_partial[m];
-  }
   ASSIGN_OR_RETURN(Polynomial<CoeffType> b_agg,
-                   Polynomial<CoeffType>::Create(b_coeffs));
-  ASSIGN_OR_RETURN(b_agg, b_agg.LowBits(params.LogModulus()));
+                   Polynomial<CoeffType>::InnerProductFft(t_vec_h_fft,
+                                                          y_vec_h_fft, ctx));
+  const int log_q = params.LogModulus();
+  const CoeffType mask =
+      (log_q <= 0 || log_q >= static_cast<int>(8 * sizeof(CoeffType)))
+          ? ~CoeffType{0}
+          : ((CoeffType{1} << log_q) - 1);
+  CoeffType* __restrict out = b_agg.MutableCoeffs().data();
+  for (int m = 0; m < d; ++m) {
+    out[m] = (out[m] + b[m] + b_agg_partial[m]) & mask;
+  }
 
-  // Add InnerProduct(y_vec_h, t_vec_h)
-  ASSIGN_OR_RETURN(Polynomial<CoeffType> inner_h,
-                   InnerProduct(t_vec_h, y_vec_h, ctx, gadget_params.log_digit,
-                                params.LogModulus(), true));
-  ASSIGN_OR_RETURN(b_agg, b_agg.Add(inner_h));
-  ASSIGN_OR_RETURN(b_agg, b_agg.LowBits(params.LogModulus()));
+  return RlweCiphertext<CoeffType>{a_tilde_agg, std::move(b_agg)};
+}
 
-  return RlweCiphertext<CoeffType>{a_tilde_agg, b_agg};
+template <typename CoeffType>
+absl::StatusOr<RlweCiphertext<CoeffType>> FinalizeMatrixPack(
+    const RlweParams<CoeffType>& params, const std::vector<CoeffType>& b,
+    const std::vector<CoeffType>& b_agg_partial,
+    const std::vector<Polynomial<CoeffType>>& y_vec_h,
+    const std::vector<Polynomial<CoeffType>>& t_vec_h,
+    const Polynomial<CoeffType>& a_tilde_agg, const GadgetParams& gadget_params,
+    FftContext& ctx) {
+  ASSIGN_OR_RETURN(ChunkedFft y_vec_h_fft, YVecHFft(params, y_vec_h, ctx));
+  ASSIGN_OR_RETURN(ChunkedFft t_vec_h_fft,
+                   TVecHFft(t_vec_h, gadget_params, ctx));
+  return FinalizeMatrixPack(params, b, b_agg_partial, y_vec_h_fft, t_vec_h_fft,
+                            a_tilde_agg, ctx);
 }
 
 template <typename CoeffType, typename MatCoeffType>
@@ -572,7 +625,31 @@ PreprocessMatrixPack(const RlweParams<uint64_t>&,
                      const std::vector<Polynomial<uint64_t>>&,
                      const GadgetParams&, FftContext&);
 
-// Instantiations for FinalizeMatrixPack
+// Instantiations for TVecHFft, YVecHFft and FinalizeMatrixPack
+template absl::StatusOr<ChunkedFft> TVecHFft(
+    const std::vector<Polynomial<uint32_t>>&, const GadgetParams&, FftContext&);
+
+template absl::StatusOr<ChunkedFft> TVecHFft(
+    const std::vector<Polynomial<uint64_t>>&, const GadgetParams&, FftContext&);
+
+template absl::StatusOr<ChunkedFft> YVecHFft(
+    const RlweParams<uint32_t>&, const std::vector<Polynomial<uint32_t>>&,
+    FftContext&);
+
+template absl::StatusOr<ChunkedFft> YVecHFft(
+    const RlweParams<uint64_t>&, const std::vector<Polynomial<uint64_t>>&,
+    FftContext&);
+
+template absl::StatusOr<RlweCiphertext<uint32_t>> FinalizeMatrixPack(
+    const RlweParams<uint32_t>&, const std::vector<uint32_t>&,
+    const std::vector<uint32_t>&, const ChunkedFft&, const ChunkedFft&,
+    const Polynomial<uint32_t>&, FftContext&);
+
+template absl::StatusOr<RlweCiphertext<uint64_t>> FinalizeMatrixPack(
+    const RlweParams<uint64_t>&, const std::vector<uint64_t>&,
+    const std::vector<uint64_t>&, const ChunkedFft&, const ChunkedFft&,
+    const Polynomial<uint64_t>&, FftContext&);
+
 template absl::StatusOr<RlweCiphertext<uint32_t>> FinalizeMatrixPack(
     const RlweParams<uint32_t>&, const std::vector<uint32_t>&,
     const std::vector<uint32_t>&, const std::vector<Polynomial<uint32_t>>&,

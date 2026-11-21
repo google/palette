@@ -1,16 +1,31 @@
 #!/usr/bin/env python3
+
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Runs PIR metrics benchmark across 1GB database configurations and prints formatted table."""
 
 #
 # To compile the binary with AVX512 and AVX2 hardware acceleration:
-# blaze build -c opt --copt=-march=skylake-avx512 //privacy/private_membership/rlwe/v2/crypto/pir/benchmarking:pir_metrics_tool
+# bazel build -c opt --copt=-march=skylake-avx512 //crypto/pir/benchmarking:pir_metrics_tool
+# (run this script from the directory that holds MODULE.bazel)
 #
 
 import os
 import subprocess
-import sys
 import time
-from typing import Any, Dict
+from typing import Any
 
 CONFIGS = [
     # ("1GB_Ell1_t4_Disk", 262144, 1, 4, True),
@@ -28,14 +43,12 @@ CONFIGS = [
 
 version_tag = "v19"
 
-LOG_FILE = f"privacy/private_membership/rlwe/v2/crypto/pir/benchmarking/logs/{version_tag}/pir_suite_metrics.log"
-SUMMARY_FILE = f"privacy/private_membership/rlwe/v2/crypto/pir/benchmarking/logs/{version_tag}/pir_suite_summary.txt"
+LOG_FILE = f"crypto/pir/benchmarking/logs/{version_tag}/pir_suite_metrics.log"
+SUMMARY_FILE = f"crypto/pir/benchmarking/logs/{version_tag}/pir_suite_summary.txt"
 BINARY = (
-    "privacy/private_membership/rlwe/v2/crypto/pir/benchmarking/pir_metrics_tool_bin_temp"
-    if os.path.exists(
-        "privacy/private_membership/rlwe/v2/crypto/pir/benchmarking/pir_metrics_tool_bin_temp"
-    )
-    else "blaze-bin/privacy/private_membership/rlwe/v2/crypto/pir/benchmarking/pir_metrics_tool"
+    "crypto/pir/benchmarking/pir_metrics_tool_bin_temp"
+    if os.path.exists("crypto/pir/benchmarking/pir_metrics_tool_bin_temp")
+    else "bazel-bin/crypto/pir/benchmarking/pir_metrics_tool"
 )
 
 
@@ -187,6 +200,7 @@ def main():
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        check=False,
     )
     elapsed = time.time() - start_t
     if proc.returncode != 0:
@@ -209,7 +223,7 @@ def main():
     return
 
   results = []
-  cur_res: Dict[str, Any] = {}
+  cur_res: dict[str, Any] = {}
   with open(LOG_FILE, "r") as f:
     for line in f:
       line = line.strip()

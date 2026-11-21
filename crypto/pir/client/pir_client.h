@@ -23,6 +23,7 @@
 #include "crypto/encryption.h"
 #include "crypto/pir/pir_params.h"
 #include "crypto/polynomial.h"
+#include "crypto/polynomial_fft.h"
 #include "absl/status/statusor.h"
 #include "shell_encryption/prng/prng.h"
 
@@ -67,23 +68,56 @@ class PirClient {
   ::rlwe::SecurePrng* GetPrng() const { return prng_.get(); }
 
   // Processes a PirResponse to extract the resulting message using the inner
-  // secret key.
+  // secret key. If `noise` is given (power-of-two p only), appends every
+  // coefficient's signed decryption error in units of q1.
   absl::StatusOr<std::vector<CoeffType>> ProcessResponse(
-      const PirResponse<CoeffType>& response) const;
+      const PirResponse<CoeffType>& response,
+      std::vector<int64_t>* noise = nullptr) const;
 
   // Creates the part of PIR query corresponding to the second dimension of
   // database items.
   absl::StatusOr<std::vector<Polynomial<CoeffType>>> CreateSecondDimensionQuery(
       int index) const;
 
+  // A selector under a distinct public mask, sharing this request's fresh secret.
+  absl::StatusOr<std::vector<CoeffType>> CreateSelector(
+      int index, ::rlwe::SecurePrng* mask_prng) const {
+    if (params_.InterpolationDegree() != 1 || index < 0 || index >= params_.NumEntries() || mask_prng == nullptr) {
+      return absl::InvalidArgumentError("Invalid t=1 selector.");
+    }
+    return CreateFirstDimensionQuery(index, mask_prng);
+  }
+
+  // Encrypts a one-hot selector of any length `rows` >= 1 with its 1 at
+  // `index`, over ceil(rows / d) RLWE samples drawn from `mask_prng` under this
+  // request's secret, and returns its first `rows` "b" coefficients.
+  absl::StatusOr<std::vector<CoeffType>> CreateMultiSampleSelector(
+      int rows, int index, ::rlwe::SecurePrng* mask_prng) const;
+
+  // Encrypts a multi-hot selector polynomial for a group of colors occupying
+  // disjoint intervals [slices[k].offset, slices[k].offset + slices[k].rows)
+  // under a single degree-d RLWE sample drawn from `mask_prng`. A single color
+  // taller than d (see BuildSelectorGroupPlans) is encrypted by
+  // CreateMultiSampleSelector.
+  absl::StatusOr<std::vector<CoeffType>> CreateGroupedSelector(
+      const std::vector<SelectorSliceSpec>& slices,
+      const std::vector<int>& target_indices,
+      ::rlwe::SecurePrng* mask_prng) const;
+
   // Creates the key used for packing..
-  absl::StatusOr<std::vector<Polynomial<CoeffType>>> CreatePackingKey() const;
+  absl::StatusOr<std::vector<Polynomial<CoeffType>>> CreatePackingKey(::rlwe::SecurePrng* mask_prng = nullptr) const;
 
  private:
   // Creates the part of PIR query corresponding to the first dimension of
   // database items.
   absl::StatusOr<std::vector<CoeffType>> CreateFirstDimensionQuery(
-      int index) const;
+      int index, ::rlwe::SecurePrng* mask_prng = nullptr) const;
+
+  // Encrypts the one-hot vector e_index of length `rows` over
+  // ceil(rows / d) RLWE samples with masks drawn from `mask_prng`, returning
+  // the first `rows` "b" coefficients.
+  absl::StatusOr<std::vector<CoeffType>> EncryptOneHot(
+      int rows, int index, ::rlwe::SecurePrng& mask_prng) const;
 
   absl::StatusOr<std::vector<CoeffType>> CreateFirstDimensionQueryForVector(
       const std::vector<CoeffType>& vec) const;
@@ -91,14 +125,14 @@ class PirClient {
   PirClient(const PirParams<CoeffType>& params,
             std::unique_ptr<::rlwe::SecurePrng> a_component_prng,
             std::unique_ptr<::rlwe::SecurePrng> prng,
-            Polynomial<CoeffType> secret_key, Context ctx,
-            NttPolynomial secret_key_ntt)
+            Polynomial<CoeffType> secret_key,
+            std::unique_ptr<FftContext> fft_ctx, FftPolynomial secret_key_fft)
       : params_(params),
         a_component_prng_(std::move(a_component_prng)),
         prng_(std::move(prng)),
         secret_key_(std::move(secret_key)),
-        ctx_(std::move(ctx)),
-        secret_key_ntt_(std::move(secret_key_ntt)) {}
+        fft_ctx_(std::move(fft_ctx)),
+        secret_key_fft_(std::move(secret_key_fft)) {}
 
   // Parameters for the PIR scheme.
   const PirParams<CoeffType> params_;
@@ -112,10 +146,11 @@ class PirClient {
   // The secret key used in the query generation.
   const Polynomial<CoeffType> secret_key_;
 
-  // Precomputed Context and NTT secret key cached for intra-request query
-  // generation.
-  const Context ctx_;
-  const NttPolynomial secret_key_ntt_;
+  // FFT context (its scratch buffers are reused by every product, which is
+  // why it is held by pointer) and the secret key in the FFT domain, cached
+  // for query generation and response decryption.
+  const std::unique_ptr<FftContext> fft_ctx_;
+  const FftPolynomial secret_key_fft_;
 };
 
 extern template class PirClient<uint32_t>;

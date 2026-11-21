@@ -56,12 +56,16 @@ cc_library(
         "@com_google_absl//absl/status:statusor",
         "@com_google_absl//absl/strings:string_view",
         "@com_google_absl//absl/time",
+        "@com_google_absl//absl/types:span",
     ],
 )
 
 cc_library(
     name = "pir_server",
-    srcs = ["pir_server.cc"],
+    srcs = [
+        "pir_server.cc",
+        "pir_server_persistence.cc",
+    ],
     hdrs = ["pir_server.h"],
     deps = [
         ":pir_preprocessed_data",
@@ -79,6 +83,7 @@ cc_library(
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
         "@com_google_absl//absl/time",
+        "@com_google_absl//absl/types:span",
     ],
 )
 
@@ -91,8 +96,10 @@ cc_test(
         ":preprocessing_server",
         "//crypto:encryption",
         "//crypto:file_util",
+        "//crypto:lwes_to_rlwe",
         "//crypto:matrix",
         "//crypto:polynomial",
+        "//crypto:polynomial_fft",
         "//crypto/pir:pir_params",
         "//crypto/pir/client:pir_client",
         "@com_github_google_shell_encryption//shell_encryption/prng",
