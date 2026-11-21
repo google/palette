@@ -1,0 +1,14 @@
+package corpus
+
+// Import already-fitted integer vectors and the artifact's duplicated cluster
+// layout; no training, clustering, scoring or cryptographic parameters change.
+func BenchmarkCorpus(d uint64, offsets []uint64, vectors []int8) *Corpus {
+    if d == 0 || len(offsets) < 2 || offsets[0] != 0 || offsets[len(offsets)-1]*d != uint64(len(vectors)) { panic("invalid corpus dimensions") }
+    c := &Corpus{params:Params{NumDocs:offsets[len(offsets)-1], EmbeddingSlots:d, SlotBits:5}, embeddings:vectors,
+        embeddingsClusterMap:make(map[uint]uint), maxClusterId:uint(len(offsets)-2)}
+    for i := 0; i+1 < len(offsets); i++ {
+        if offsets[i+1] <= offsets[i] { panic("empty/nonmonotonic cluster") }
+        c.embeddingsClusterMap[uint(i)] = uint(offsets[i]*d)
+    }
+    return c
+}

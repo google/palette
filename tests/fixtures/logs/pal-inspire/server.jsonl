@@ -1,0 +1,5 @@
+{"type":"setup","system":"pal-inspire","offline_ms":850.0,"rows":[32,32],"C":1,"d_row":2048,"server_storage_bytes":262144,"online_threads":1}
+{"type":"ready","listen":"127.0.0.1:50091"}
+{"type":"query","query_index":0,"server_ms":9.8}
+{"type":"query","query_index":1,"server_ms":8.4}
+{"type":"query","query_index":2,"server_ms":8.6}

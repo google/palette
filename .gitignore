@@ -1,0 +1,75 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Testing & linting caches
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Generated experiment indexes and evaluation artifacts
+/results/
+/old/
+/jobs/
+
+# Raw experiment outputs are local on code branches. Publish snapshots on branch artifacts.
+/artifacts
+
+# Large benchmark inputs and raw traces are never tracked on this code branch.
+*.bin
+*.npy
+*.npz
+*.out.log
+client.jsonl
+server.jsonl
+# ...except the small hand-curated harness logs used as test fixtures.
+!tests/fixtures/**
+
+# Reproducible native PIR builds and fetched upstream dependencies
+native/vendor/
+native/bin/
+native/.build/
+native/build-options.json
+native/.build.lock
+
+/data/
+/.cache/
+/inputs/
+/index*/
+/query/
+/evaluation*/
+/bench_root/
+
+/experiments/figures/

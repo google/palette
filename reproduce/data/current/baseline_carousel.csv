@@ -1,0 +1,3 @@
+system,accuracy,comm_mib,projected_dim,client_query_ms,server_ms,client_post_ms,processing_ms,evidence,timing_statistic,timing_queries,server_hardware,client_hardware,source,source_pdf_sha256,wan_ms,lan_ms
+carousel,27.63,31.013488769531246,128,19.09,31.0,9.78,59.87,reported,mean,1000,NVIDIA RTX 5090 GPU (32 GB),AMD Ryzen 9950X3D; one CPU core,artifacts/reported/carousel.json,e2314b4a1cc47d7c17caf9839f5beee727354fab2a069518bc4accbf63dea1e1,370.03,86.886
+carousel,30.31,31.013488769531246,256,18.91,45.0,9.55,73.46000000000001,reported,mean,1000,NVIDIA RTX 5090 GPU (32 GB),AMD Ryzen 9950X3D; one CPU core,artifacts/reported/carousel.json,e2314b4a1cc47d7c17caf9839f5beee727354fab2a069518bc4accbf63dea1e1,383.62,100.476

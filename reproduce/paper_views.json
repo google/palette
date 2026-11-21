@@ -1,0 +1,165 @@
+{
+  "code_width": {
+    "budget_mib": 16,
+    "code_bytes": [
+      48,
+      96,
+      192
+    ]
+  },
+  "palette_frontier": {
+    "series": [
+      {"budget_mib": 1, "code_bytes": 48},
+      {"budget_mib": 4, "code_bytes": 96},
+      {"budget_mib": 16, "code_bytes": 96}
+    ],
+    "filters": {},
+    "related_work": [
+      "amora",
+      "pacmann",
+      "tiptoe",
+      "carousel"
+    ]
+  },
+  "evaluation": {
+    "msmarco_target": 30,
+    "msmarco_saturation": {"budget_mib": 1, "code_bytes": 48},
+    "msmarco_series": [
+      {"budget_mib": 4, "code_bytes": 96},
+      {"budget_mib": 16, "code_bytes": 96}
+    ],
+    "sift_target": 90,
+    "sift_frontier_alpha_max": 32,
+    "sift_frontier_budgets_mib": {
+      "SIFT1M": [1, 4, 8],
+      "SIFT10M": [1, 16, 64],
+      "SIFT100M": [16, 32, 128]
+    }
+  },
+  "corpus_scale": [
+    {
+      "dataset": "sift1m_k100",
+      "budget_mib": 0.25
+    },
+    {
+      "dataset": "sift10m_k100",
+      "budget_mib": 1
+    },
+    {
+      "dataset": "sift100m_k100",
+      "budget_mib": 16
+    }
+  ],
+  "headlines": [
+    {
+      "id": "MarcoLow",
+      "dataset": "msmarco_tasb",
+      "budget_mib": 1,
+      "target": 30
+    },
+    {
+      "id": "Marco",
+      "dataset": "msmarco_tasb",
+      "budget_mib": 4,
+      "target": 31
+    },
+    {
+      "id": "SiftSmall",
+      "dataset": "sift1m_k100",
+      "budget_mib": 0.25,
+      "target": 90
+    },
+    {
+      "id": "SiftMedium",
+      "dataset": "sift10m_k100",
+      "budget_mib": 1,
+      "target": 90
+    },
+    {
+      "id": "SiftLarge",
+      "dataset": "sift100m_k100",
+      "budget_mib": 16,
+      "target": 90
+    }
+  ],
+  "baseline_systems": [
+    "tiptoe",
+    "pacmann",
+    "amora"
+  ],
+  "timing": {
+    "palette_threads": 32,
+    "palette_topk": 10,
+    "max_wire_mib": 64,
+    "pacmann_search_width": 3,
+    "baseline_threads": {
+      "tiptoe": 1,
+      "pacmann": 1,
+      "amora": 32
+    },
+    "wan": {
+      "rtt_ms": 50,
+      "bandwidth_mbps": 1000
+    },
+    "additional_palette_threads": {
+      "msmarco_tasb": [
+        1
+      ]
+    },
+    "lan": {
+      "rtt_ms": 1,
+      "bandwidth_mbps": 10000
+    }
+  },
+  "matched_comparison": {
+    "display_ymax_ms": 450
+  },
+  "story_figures": {
+    "regimes": {
+      "dataset": "msmarco_tasb",
+      "budgets_mib": [
+        1,
+        2,
+        4
+      ],
+      "threads": 32,
+      "filters": {}
+    },
+    "compare": {
+      "dataset": "msmarco_tasb",
+      "budget_mib": 4,
+      "caps_mib": [
+        1,
+        2,
+        4,
+        8,
+        16,
+        32
+      ],
+      "anchor_targets": [
+        24,
+        31
+      ],
+      "threads": 32,
+      "filters": {}
+    },
+    "ablations": {
+      "dataset": "msmarco_tasb",
+      "filters": {"budget_mib": 2, "H2": 32},
+      "probes": {
+        "code_bytes": 96,
+        "coarse_factors": [4, 8, 16],
+        "fine_factors": [0.5, 1, 2, 4]
+      },
+      "width": {
+        "coarse_factor": 16,
+        "fine_factors": [1, 2, 4],
+        "code_bytes": [48, 96, 192]
+      }
+    }
+  },
+  "intro_teaser": {
+    "dataset": "SIFT100M",
+    "systems": ["palette", "palette2", "amora", "pacmann", "carousel"]
+  }
+}

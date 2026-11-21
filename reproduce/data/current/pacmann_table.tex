@@ -1,0 +1,13 @@
+\begin{tabular}{@{}l r l r r r@{}}
+\toprule
+\textbf{Configuration} & \textbf{Queries} & \textbf{Scoring} & \textbf{Graph} & \textbf{R@100} & \textbf{192-D} \\
+\midrule
+1.\ Paper reported (512-char) & $1{,}000$ & centered $L_2$ & $26.62\%$ & -- & $31.37\%$ \\
+2.\ 512-token corpus & $1{,}000$ & centered $L_2$ & $21.71\%$ & -- & $26.77\%$ \\
+3.\ All 5,193 queries & $5{,}193$ & centered $L_2$ & $20.28\%$ & $58.98\%$ & $24.24\%$ \\
+4.\ Uncentered IP & $5{,}193$ & IP & $24.00\%$ & $69.07\%$ & $28.48\%$ \\
+\midrule
+3b.\ 3 + uncapped & $5{,}193$ & centered $L_2$ & $20.73\%$ & $60.35\%$ & $24.24\%$ \\
+4b.\ 4 + uncapped & $5{,}193$ & IP & $24.71\%$ & $70.60\%$ & $28.48\%$ \\
+\bottomrule
+\end{tabular}

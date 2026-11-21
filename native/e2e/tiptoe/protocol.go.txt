@@ -1,0 +1,57 @@
+package protocol
+
+import (
+	"net"
+	"net/rpc"
+	"time"
+
+	"github.com/ahenzinger/underhood/underhood"
+	"github.com/henrycg/simplepir/matrix"
+	"github.com/henrycg/simplepir/pir"
+)
+
+var (
+	BenchmarkOnEmbAnswer   func(time.Duration)
+	BenchmarkWrapApplyHint func(fn func())
+)
+
+func BenchmarkRecordEmbAnswer(d time.Duration) {
+	if BenchmarkOnEmbAnswer != nil {
+		BenchmarkOnEmbAnswer(d)
+	}
+}
+
+func BenchmarkRunApplyHint(fn func()) {
+	if BenchmarkWrapApplyHint != nil {
+		BenchmarkWrapApplyHint(fn)
+		return
+	}
+	fn()
+}
+
+func (s *Server) ServeListener(l net.Listener) {
+	rs := rpc.NewServer()
+	if err := rs.Register(s); err != nil {
+		panic(err)
+	}
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		if tcpConn, ok := conn.(*net.TCPConn); ok {
+			_ = tcpConn.SetNoDelay(true)
+		}
+		go rs.ServeConn(conn)
+	}
+}
+
+func (c *Client) SetRPCClient(rc *rpc.Client)       { c.rpcClient = rc }
+func (c *Client) FetchHint(addr string) *TiptoeHint { return c.getHint(true, addr) }
+func (c *Client) ApplyHintRPC(ct *underhood.HintQuery, addr string) *UnderhoodAnswer {
+	return c.applyHint(ct, true, addr)
+}
+func (c *Client) GetEmbeddingsAnswerRPC(q *pir.Query[matrix.Elem64], addr string) *pir.Answer[matrix.Elem64] {
+	return c.getEmbeddingsAnswer(q, true, addr)
+}
+func (c *Client) CloseRPC() { c.closeConn() }

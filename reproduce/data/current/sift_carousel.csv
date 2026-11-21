@@ -1,0 +1,2 @@
+system,accuracy,comm_mib,projected_dim,client_query_ms,server_ms,client_post_ms,processing_ms,evidence,timing_statistic,timing_queries,server_hardware,client_hardware,source,source_pdf_sha256,wan_ms,lan_ms,client_state_bytes,state_mib
+carousel,97.85,46.9970703125,128,23.31,3735,12.01,3770.32,reported,mean,1000,NVIDIA RTX 5090 GPU (32 GB),AMD Ryzen 9950X3D; one CPU core,scripts/carousel_sift100m.json,e2314b4a1cc47d7c17caf9839f5beee727354fab2a069518bc4accbf63dea1e1,4214.56,3810.744,0,0.0

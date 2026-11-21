@@ -1,0 +1,792 @@
+Pacmann timing harness changes against wuwuz/Pacmann@5dc056d75ceaeeedba8cbbd6b0b1c0a00a78b674
+(applied after graphann.patch; timing.go.txt/timing_test.go.txt become main.go/main_test.go):
+- replace CLI driver; retain original PIRGraphInfo and SearchKNN (private-search.go -> provider.go without main)
+- module artifacttiming with graphann/pianopir replace directives; go.sum fixed by go mod tidy (go1.22.12)
+- seed PianoPIR client keys from math/rand instead of time.Now().UnixNano()
+- instrument server exchange and preprocessing boundaries
+- verify complete decrypted records outside timer
+- seed start cache independently after cryptographic preprocessing
+- instrument client query/recovery boundaries; per-round counters in the harness (pianopir/benchmark.go)
+- -client: time the client-side centered PCA query projection outside the online timer
+- batch sub-PIR queries into one exchange per round by default (-per-call-rpc keeps per-call exchanges); add raw TCP server/client mode
+
+diff --git a/go.mod b/go.mod
+index 64a8df3336fb6d9ae94391fd23740ab25ef66301..266209f003b093e20af8163e88f943ae76a8ce5a 100644
+--- a/go.mod
++++ b/go.mod
+@@ -1,22 +1,18 @@
+-module privatesearch
++module artifacttiming
+ 
+ go 1.22.1
+ 
+-//replace example.com/pianopir => ./pianopir
+-
+-//replace example.com/util => ./util
+-replace example.com/private-search/graphann => ./graphann
+-
+-replace example.com/private-search/pianopir => ./pianopir
+-
+ require (
+-	example.com/private-search/graphann v0.0.0-00010101000000-000000000000
+-	example.com/private-search/pianopir v0.0.0-00010101000000-000000000000
+-	github.com/yahoojapan/gongt v0.0.0-20190517050727-966dcc7aa5e8
++	example.com/private-search/graphann v0.0.0
++	example.com/private-search/pianopir v0.0.0
+ )
+ 
+ require (
+-	github.com/evan176/hnswgo v0.0.0-20220622031020-39253a76f9e4 // indirect
+ 	github.com/kshard/fvecs v0.0.1 // indirect
+ 	github.com/kshedden/gonpy v0.0.0-20210519231815-fa3c8dd8e59b // indirect
++	github.com/yahoojapan/gongt v0.0.0-20190517050727-966dcc7aa5e8 // indirect
+ )
++
++replace example.com/private-search/graphann => ./graphann
++
++replace example.com/private-search/pianopir => ./pianopir
+diff --git a/go.sum b/go.sum
+index 1ca72aaac86283b6c3603545d5f30e3e5c110367..f83229d3153a6763a178b5f727cae6c00494fb95 100644
+--- a/go.sum
++++ b/go.sum
+@@ -1,5 +1,3 @@
+-github.com/evan176/hnswgo v0.0.0-20220622031020-39253a76f9e4 h1:eYdhTPTj1XuYMSj0z0jX2M/3G3MuwYInBcX8fv9f2as=
+-github.com/evan176/hnswgo v0.0.0-20220622031020-39253a76f9e4/go.mod h1:11Pgq6/bxATnB3XckcwKDY5XQA5asCa3hwSEOMGc0io=
+ github.com/fogfish/it/v2 v2.0.1 h1:vu3kV2xzYDPHoMHMABxXeu5CoMcTfRc4gkWkzOUkRJY=
+ github.com/fogfish/it/v2 v2.0.1/go.mod h1:h5FdKaEQT4sUEykiVkB8VV4jX27XabFVeWhoDZaRZtE=
+ github.com/kpango/fastime v1.0.9/go.mod h1:lVqUTcXmQnk1wriyvq5DElbRSRDC0XtqbXQRdz0Eo+g=
+diff --git a/pianopir/batch-pir.go b/pianopir/batch-pir.go
+index 9705ae1a4a2ea3227cacb8ef45537e065cd271dd..e83c4e9e8ba550754df25c11e07fbcd78177697a 100644
+--- a/pianopir/batch-pir.go
++++ b/pianopir/batch-pir.go
+@@ -185,32 +185,35 @@ func (p *SimpleBatchPianoPIR) Query(idx []uint64) ([][]uint64, error) {
+ 
+ 	// we make a map from index to their responses
+ 	responses := make(map[uint64][]uint64)
+-
+-	for i := uint64(0); i < p.config.PartitionNum; i++ {
+-		//start := i * p.config.PartitionSize
+-		//end := min((i+1)*p.config.PartitionSize, p.config.DBSize)
+-
+-		// case 1: if there are not enough queries, just pad with random indices in the partition
+-		if len(partitionQueries[i]) < queryNumToMake {
+-			for j := len(partitionQueries[i]); j < queryNumToMake; j++ {
+-				partitionQueries[i] = append(partitionQueries[i], DefaultValue)
++	if !BenchmarkCounters.PerCallRPC || BenchmarkCounters.RoundExchange != nil {
++		p.runPartitionQueries(partitionQueries, queryNumToMake, responses)
++	} else {
++		for i := uint64(0); i < p.config.PartitionNum; i++ {
++			//start := i * p.config.PartitionSize
++			//end := min((i+1)*p.config.PartitionSize, p.config.DBSize)
++
++			// case 1: if there are not enough queries, just pad with random indices in the partition
++			if len(partitionQueries[i]) < queryNumToMake {
++				for j := len(partitionQueries[i]); j < queryNumToMake; j++ {
++					partitionQueries[i] = append(partitionQueries[i], DefaultValue)
++				}
+ 			}
+-		}
+ 
+-		// now we make queryNumToMake queries to the sub PIR
+-		for j := uint64(0); j < uint64(queryNumToMake); j++ {
+-			if partitionQueries[i][j] == DefaultValue {
+-				_, _ = p.subPIR[i].Query(0, false) // just make a dummy query
+-			} else {
+-				query, _ := p.subPIR[i].Query(partitionQueries[i][j]-i*p.config.PartitionSize, true)
+-				//if err != nil {
+-
+-				//log.Printf("the queries to this sub pir is: %v, the offset is %v\n", partitionQueries[i], partitionQueries[i][j]-i*p.config.PartitionSize)
+-				//log.Printf("All the queries are %v\n", partitionQueries)
+-				//log.Printf("SimpleBatchPianoPIR.Query: subPIR[%v].Query(%v) failed: %v\n", i, partitionQueries[i][j], err)
+-				//	return nil, err
+-				//	}
+-				responses[partitionQueries[i][j]] = query
++			// now we make queryNumToMake queries to the sub PIR
++			for j := uint64(0); j < uint64(queryNumToMake); j++ {
++				if partitionQueries[i][j] == DefaultValue {
++					_, _ = p.subPIR[i].Query(0, false) // just make a dummy query
++				} else {
++					query, _ := p.subPIR[i].Query(partitionQueries[i][j]-i*p.config.PartitionSize, true)
++					//if err != nil {
++
++					//log.Printf("the queries to this sub pir is: %v, the offset is %v\n", partitionQueries[i], partitionQueries[i][j]-i*p.config.PartitionSize)
++					//log.Printf("All the queries are %v\n", partitionQueries)
++					//log.Printf("SimpleBatchPianoPIR.Query: subPIR[%v].Query(%v) failed: %v\n", i, partitionQueries[i][j], err)
++					//	return nil, err
++					//	}
++					responses[partitionQueries[i][j]] = query
++				}
+ 			}
+ 		}
+ 	}
+diff --git a/pianopir/benchmark.go b/pianopir/benchmark.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..2157b69ec4d8d66d151a93509ceb319294e31acb
+--- /dev/null
++++ b/pianopir/benchmark.go
+@@ -0,0 +1,225 @@
++package pianopir
++
++import (
++	"fmt"
++	"log"
++	"math/rand"
++	"time"
++)
++
++// PreparedSubQuery holds the prepared state of one sub-PIR query within a round.
++type PreparedSubQuery struct {
++	PartIdx       uint64
++	DocID         uint64
++	LocalIdx      uint64
++	RealQuery     bool
++	NeedExchange  bool
++	Cached        bool
++	Offsets       []uint32
++	Response      []uint64
++	Err           error
++	replVal       []uint64
++	primaryParity []uint64
++	backupParity  []uint64
++	localCache    map[uint64][]uint64
++}
++
++// Single-threaded harness; no concurrent queries.
++type BenchmarkStats struct {
++	ServerNS, PreprocessNS, ClientNS, ClientQueryNS                                                  int64
++	UploadBytes, DownloadBytes, Calls, PreprocessCalls, QueryErrors, ClientCalls, ClientLocalAnswers uint64
++	ClientStart                                                                                      time.Time
++	PerCallRPC                                                                                       bool
++	RoundExchange                                                                                    func(p *SimpleBatchPianoPIR, queries []PreparedSubQuery) error
++}
++
++var BenchmarkCounters BenchmarkStats
++
++func (s *PianoPIRServer) ConfigSetSize() uint64 {
++	return s.config.SetSize
++}
++
++func (p *SimpleBatchPianoPIR) SubPIRServer(partIdx uint64) *PianoPIRServer {
++	return p.subPIR[partIdx].server
++}
++
++func (p *PianoPIR) prepareSubQuery(partIdx, docID, idx uint64, realQuery bool) (q PreparedSubQuery) {
++	if p.client.FinishedQueryNum == p.client.MaxQueryNum {
++		fmt.Printf("exceed the maximum number of queries %v and redo preprocessing\n", p.client.MaxQueryNum)
++		p.client.Preprocessing(p.server.rawDB)
++	}
++	start := time.Now()
++	BenchmarkCounters.ClientCalls++
++	defer func() {
++		if q.Err != nil {
++			BenchmarkCounters.QueryErrors++
++		}
++		elapsed := time.Since(start).Nanoseconds()
++		BenchmarkCounters.ClientQueryNS += elapsed
++		BenchmarkCounters.ClientNS += elapsed
++	}()
++	c := p.client
++	q = PreparedSubQuery{PartIdx: partIdx, DocID: docID, LocalIdx: idx, RealQuery: realQuery}
++	if !realQuery {
++		offsets := make([]uint32, c.config.SetSize)
++		for i := uint64(0); i < c.config.SetSize; i++ {
++			offsets[i] = uint32(rand.Uint64() & (c.config.ChunkSize - 1))
++		}
++		q.NeedExchange = true
++		q.Offsets = offsets
++		return q
++	}
++	if idx >= c.config.DBSize {
++		log.Fatalf("idx %v is out of range", idx)
++		q.Err = fmt.Errorf("idx %v is out of range", idx)
++		return q
++	}
++	if _, ok := c.localCache[idx]; ok {
++		q.Cached = true
++		q.localCache = c.localCache
++		BenchmarkCounters.ClientLocalAnswers++
++		return q
++	}
++	if c.FinishedQueryNum >= c.MaxQueryNum {
++		log.Printf("fnished query = %v", c.FinishedQueryNum)
++		log.Printf("max query num = %v", c.MaxQueryNum)
++		log.Printf("exceed the maximum number of queries")
++		q.Err = fmt.Errorf("exceed the maximum number of queries")
++		return q
++	}
++	chunkId := idx / c.config.ChunkSize
++	offset := idx % c.config.ChunkSize
++	if c.QueryHistogram[chunkId] >= c.maxQueryPerChunk {
++		log.Printf("Too many queries in chunk %v", chunkId)
++		log.Printf("Max query per chunk = %v", c.maxQueryPerChunk)
++		q.Err = fmt.Errorf("too many queries in chunk %v", chunkId)
++		return q
++	}
++	hitId := uint64(DefaultProgramPoint)
++	for i := uint64(0); i < c.primaryHintNum; i++ {
++		hintOffset := PRFEvalWithLongKeyAndTag(c.longKey, c.primaryShortTag[i], uint64(chunkId)) & (c.config.ChunkSize - 1)
++		if hintOffset == offset {
++			if c.primaryProgramPoint[i] == DefaultProgramPoint || (c.primaryProgramPoint[i]/c.config.ChunkSize != chunkId) {
++				hitId = i
++				break
++			}
++		}
++	}
++	if hitId == DefaultProgramPoint {
++		q.Err = fmt.Errorf("no hit hint in the primary hint table")
++		return q
++	}
++	querySet := make([]uint64, c.config.SetSize)
++	for i := uint64(0); i < c.config.SetSize; i++ {
++		hintOffset := PRFEvalWithLongKeyAndTag(c.longKey, c.primaryShortTag[hitId], uint64(i)) & (c.config.ChunkSize - 1)
++		querySet[i] = i*c.config.ChunkSize + hintOffset
++	}
++	if c.primaryProgramPoint[hitId] != DefaultProgramPoint {
++		querySet[c.primaryProgramPoint[hitId]/c.config.ChunkSize] = c.primaryProgramPoint[hitId]
++	}
++	inGroupIdx := uint64(c.QueryHistogram[chunkId])
++	querySet[chunkId] = c.replacementIdx[chunkId][inGroupIdx]
++
++	querySetOffset := make([]uint32, c.config.SetSize)
++	for i := uint64(0); i < c.config.SetSize; i++ {
++		querySetOffset[i] = uint32(querySet[i] & (c.config.ChunkSize - 1))
++	}
++
++	c.primaryShortTag[hitId] = c.backupShortTag[chunkId][inGroupIdx]
++	c.primaryProgramPoint[hitId] = idx
++	c.FinishedQueryNum += 1
++	c.QueryHistogram[chunkId] += 1
++	c.localCache[idx] = nil
++
++	q.NeedExchange = true
++	q.Offsets = querySetOffset
++	q.replVal = c.replacementVal[chunkId][inGroupIdx*c.config.DBEntrySize : (inGroupIdx+1)*c.config.DBEntrySize]
++	q.primaryParity = c.primaryParity[hitId*c.config.DBEntrySize : (hitId+1)*c.config.DBEntrySize]
++	q.backupParity = c.backupParity[chunkId][inGroupIdx*c.config.DBEntrySize : (inGroupIdx+1)*c.config.DBEntrySize]
++	q.localCache = c.localCache
++	return q
++}
++
++func (p *PianoPIR) finishSubQuery(q *PreparedSubQuery) ([]uint64, error) {
++	start := time.Now()
++	defer func() {
++		BenchmarkCounters.ClientNS += time.Since(start).Nanoseconds()
++	}()
++	c := p.client
++	if !q.RealQuery || q.Err != nil {
++		return make([]uint64, c.config.DBEntrySize), q.Err
++	}
++	if q.Cached {
++		return q.localCache[q.LocalIdx], nil
++	}
++	response := q.Response
++	EntryXor(response, q.replVal, c.config.DBEntrySize)
++	EntryXor(response, q.primaryParity, c.config.DBEntrySize)
++	copy(q.primaryParity, q.backupParity)
++	EntryXor(q.primaryParity, response, c.config.DBEntrySize)
++	q.localCache[q.LocalIdx] = response
++	return response, nil
++}
++
++func (p *SimpleBatchPianoPIR) exchangePrepared(queries []PreparedSubQuery) {
++	if BenchmarkCounters.RoundExchange != nil {
++		for k := range queries {
++			if queries[k].NeedExchange {
++				BenchmarkCounters.UploadBytes += uint64(len(queries[k].Offsets)) * 4
++				BenchmarkCounters.DownloadBytes += p.config.DBEntrySize * 8
++				BenchmarkCounters.Calls++
++			}
++		}
++		srvStart := time.Now()
++		if err := BenchmarkCounters.RoundExchange(p, queries); err != nil {
++			panic(err)
++		}
++		elapsed := time.Since(srvStart).Nanoseconds()
++		BenchmarkCounters.ServerNS += elapsed
++		BenchmarkCounters.ClientNS += elapsed
++		return
++	}
++	for k := range queries {
++		if queries[k].NeedExchange {
++			srvStart := time.Now()
++			queries[k].Response, queries[k].Err = p.subPIR[queries[k].PartIdx].server.PrivateQuery(queries[k].Offsets)
++			BenchmarkCounters.ClientNS += time.Since(srvStart).Nanoseconds()
++		}
++	}
++}
++
++func (p *SimpleBatchPianoPIR) exchangeAndFinish(batch []PreparedSubQuery, responses map[uint64][]uint64) {
++	p.exchangePrepared(batch)
++	for k := range batch {
++		q := &batch[k]
++		query, _ := p.subPIR[q.PartIdx].finishSubQuery(q)
++		if q.RealQuery {
++			responses[q.DocID] = query
++		}
++	}
++}
++
++func (p *SimpleBatchPianoPIR) runPartitionQueries(partitionQueries [][]uint64, queryNumToMake int, responses map[uint64][]uint64) {
++	prepared := make([]PreparedSubQuery, 0, int(p.config.PartitionNum)*queryNumToMake)
++	for i := uint64(0); i < p.config.PartitionNum; i++ {
++		for len(partitionQueries[i]) < queryNumToMake {
++			partitionQueries[i] = append(partitionQueries[i], DefaultValue)
++		}
++		for j := 0; j < queryNumToMake; j++ {
++			docID := partitionQueries[i][j]
++			real := docID != DefaultValue
++			var localIdx uint64
++			if real {
++				localIdx = docID - i*p.config.PartitionSize
++			}
++			prepared = append(prepared, p.subPIR[i].prepareSubQuery(i, docID, localIdx, real))
++			if BenchmarkCounters.PerCallRPC {
++				p.exchangeAndFinish(prepared, responses)
++				prepared = prepared[:0]
++			}
++		}
++	}
++	if !BenchmarkCounters.PerCallRPC {
++		p.exchangeAndFinish(prepared, responses)
++	}
++}
+diff --git a/pianopir/pir.go b/pianopir/pir.go
+index 5ac221eabafede424d663c0ce25f47103dec954c..d01db1ba1ab61f95fd0cf633aa82b85d45eaee8b 100644
+--- a/pianopir/pir.go
++++ b/pianopir/pir.go
+@@ -63,6 +63,18 @@ func (s *PianoPIRServer) NonePrivateQuery(idx uint64) ([]uint64, error) {
+ 
+ // the private query just computes the xor sum of the elements in the idxs list
+ func (s *PianoPIRServer) PrivateQuery(offsets []uint32) ([]uint64, error) {
++	if BenchmarkCounters.RoundExchange == nil {
++		benchmarkStart := time.Now()
++		if !BenchmarkCounters.ClientStart.IsZero() {
++			BenchmarkCounters.ClientQueryNS += benchmarkStart.Sub(BenchmarkCounters.ClientStart).Nanoseconds()
++			BenchmarkCounters.ClientStart = time.Time{}
++		}
++		BenchmarkCounters.UploadBytes += uint64(len(offsets)) * 4
++		BenchmarkCounters.DownloadBytes += s.config.DBEntrySize * 8
++		BenchmarkCounters.Calls++
++		defer func() { BenchmarkCounters.ServerNS += time.Since(benchmarkStart).Nanoseconds() }()
++	}
++
+ 	ret := make([]uint64, s.config.DBEntrySize)
+ 	// initialize ret to be all zeros
+ 	for i := uint64(0); i < s.config.DBEntrySize; i++ {
+@@ -129,7 +141,7 @@ func primaryNumParam(Q float64, ChunkSize float64, target uint64) uint64 {
+ // NewPianoPIRClient is an initialization function for the client
+ func NewPianoPIRClient(config *PianoPIRConfig) *PianoPIRClient {
+ 
+-	seed := time.Now().UnixNano()
++	seed := rand.Int63()
+ 	rng := rand.New(rand.NewSource(seed))
+ 	masterKey := RandKey(rng)
+ 	longKey := GetLongKey((*PrfKey128)(&masterKey))
+@@ -205,7 +217,7 @@ func (c *PianoPIRClient) Initialization() {
+ 	c.FinishedQueryNum = 0
+ 
+ 	// resample the key
+-	seed := time.Now().UnixNano()
++	seed := rand.Int63()
+ 	rng := rand.New(rand.NewSource(seed))
+ 	c.masterKey = RandKey(rng)
+ 	c.longKey = GetLongKey((*PrfKey128)(&c.masterKey))
+@@ -265,6 +277,10 @@ func EntryXor(a []uint64, b []uint64, entrySize uint64) {
+ }
+ 
+ func (c *PianoPIRClient) Preprocessing(rawDB []uint64) {
++	benchmarkStart := time.Now()
++	BenchmarkCounters.PreprocessCalls++
++	defer func() { BenchmarkCounters.PreprocessNS += time.Since(benchmarkStart).Nanoseconds() }()
++
+ 	c.Initialization() // first clean everything
+ 	if c.skipPrep {
+ 		// only for debugging and benchmarking
+@@ -302,7 +318,7 @@ func (c *PianoPIRClient) Preprocessing(rawDB []uint64) {
+ 
+ func (c *PianoPIRClient) UpdatePreprocessing(chunkId uint64, chunk []uint64) {
+ 
+-	seed := time.Now().UnixNano()
++	seed := rand.Int63()
+ 	rng := rand.New(rand.NewSource(seed))
+ 
+ 	if len(chunk) < int(c.config.ChunkSize*c.config.DBEntrySize) {
+@@ -352,6 +368,19 @@ func (c *PianoPIRClient) UpdatePreprocessing(chunkId uint64, chunk []uint64) {
+ }
+ 
+ func (c *PianoPIRClient) Query(idx uint64, server *PianoPIRServer, realQuery bool) ([]uint64, error) {
++	benchmarkClientStart := time.Now()
++	BenchmarkCounters.ClientStart = benchmarkClientStart
++	BenchmarkCounters.ClientCalls++
++	defer func() {
++		elapsed := time.Since(benchmarkClientStart).Nanoseconds()
++		if !BenchmarkCounters.ClientStart.IsZero() {
++			// Answered without a server exchange (local cache or error).
++			BenchmarkCounters.ClientQueryNS += elapsed
++			BenchmarkCounters.ClientStart = time.Time{}
++			BenchmarkCounters.ClientLocalAnswers++
++		}
++		BenchmarkCounters.ClientNS += elapsed
++	}()
+ 
+ 	ret := make([]uint64, c.config.DBEntrySize)
+ 	// initialize ret to be all zeros
+@@ -529,7 +558,12 @@ func (p *PianoPIR) Query(idx uint64, realQuery bool) ([]uint64, error) {
+ 		p.client.Preprocessing(p.server.rawDB)
+ 	}
+ 
+-	return p.client.Query(idx, p.server, realQuery)
++	result, err := p.client.Query(idx, p.server, realQuery)
++	if err != nil {
++		BenchmarkCounters.QueryErrors++
++	}
++	return result, err
++
+ }
+ 
+ func (p *PianoPIR) LocalStorageSize() float64 {
+diff --git a/private-search.go b/provider.go
+similarity index 33%
+rename from private-search.go
+rename to provider.go
+index 18dd6bcdb73b157f15c2dc440cdd2d51adfd18de..a612633d94b89a18468bd1c57430e6f244bad3c9 100644
+--- a/private-search.go
++++ b/provider.go
+@@ -1,335 +1,14 @@
+-// TODO: add non-private mode
+-
+ package main
+ 
+ import (
+ 	"encoding/binary"
+-	"flag"
++	"example.com/private-search/graphann"
++	"example.com/private-search/pianopir"
+ 	"fmt"
+-	"log"
+ 	"math"
+ 	"math/rand"
+-	"os"
+-	"path/filepath"
+-	"strings"
+-	"time"
+-
+-	"example.com/private-search/graphann"
+-	"example.com/private-search/pianopir"
+ )
+ 
+-// TODO: check if the variables are used correctly
+-
+-var syntheticTest bool
+-var nonPrivateMode bool
+-var vectors [][]float32
+-var graph [][]int
+-var queries [][]float32
+-var n int
+-var dim int
+-var m int
+-var k int
+-var q int
+-
+-var PIR *pianopir.SimpleBatchPianoPIR
+-
+-//var skipPrep bool
+-
+-// embeddings file name
+-
+-//const graphFile = "graph100.txt"
+-
+-func genRandomMatrix(n int, dim int) [][]float32 {
+-	ret := make([][]float32, n)
+-
+-	for i := 0; i < n; i++ {
+-		ret[i] = make([]float32, dim)
+-		for j := 0; j < dim; j++ {
+-			ret[i][j] = rand.Float32()
+-		}
+-	}
+-	return ret
+-}
+-
+-func genRandomGraph(n int, m int) [][]int {
+-	ret := make([][]int, n)
+-	for i := 0; i < n; i++ {
+-		ret[i] = make([]int, m)
+-		for j := 0; j < m; j++ {
+-			k := rand.Intn(n)
+-			for k == i {
+-				// no self loop
+-				k = rand.Intn(n)
+-			}
+-			ret[i][j] = k
+-		}
+-	}
+-
+-	return ret
+-}
+-
+-func main() {
+-	numVectors := flag.Int("n", 100000, "number of vectors")
+-	dimVectors := flag.Int("d", 128, "dimension of the vectors")
+-	neighborNum := flag.Int("m", 32, "number of neighbors")
+-	outputNum := flag.Int("k", 100, "top K output")
+-	queryNum := flag.Int("q", 100, "number of queries")
+-	inputFile := flag.String("input", "", "input file name")
+-	graphFile := flag.String("graph", "", "graph file name")
+-	queryFile := flag.String("query", "", "file name")
+-	outputFile := flag.String("output", "", "output file name")
+-	gndFile := flag.String("gnd", "", "ground truth file name")
+-	reportFile := flag.String("report", "", "report file name")
+-	stepN := flag.Int("step", 15, "searching max depth")
+-	parallelN := flag.Int("parallel", 2, "how many parallel vertices are accessed in the same round")
+-	benchmarking := flag.Bool("benchmark", false, "benchmarking mode")
+-	rtt := flag.Int("rtt", 0, "round trip time in milliseconds")
+-	nonPrivate := flag.Bool("nonprivate", false, "non-private mode")
+-
+-	flag.Parse()
+-
+-	n = *numVectors
+-	dim = *dimVectors
+-	m = *neighborNum
+-	k = *outputNum
+-	q = *queryNum
+-	nonPrivateMode = *nonPrivate
+-	workingDir := filepath.Dir(*inputFile)
+-	fmt.Println("Working directory: ", workingDir)
+-	dataName := filepath.Base(*inputFile)
+-	dataName = strings.TrimSuffix(dataName, filepath.Ext(dataName))
+-	fmt.Println("Data name: ", dataName)
+-	dataset := dataName + fmt.Sprintf("_%d_%d_%d", n, dim, m)
+-	fmt.Println("Dataset name: ", dataset)
+-
+-	// step 1: load vector
+-
+-	if *inputFile == "" {
+-		log.Printf("No input file specified. If you want to use synthetic data, use -input synthetic instead.")
+-		return
+-	}
+-
+-	if *inputFile == "synthetic" {
+-		syntheticTest = true
+-		vectors = genRandomMatrix(n, dim)
+-		log.Printf("Generated synthetic data with n=%d, dim=%d\n", n, dim)
+-	} else {
+-		// it means we need to read the file
+-		log.Print("Loading vectors from file: ", *inputFile)
+-		var err error
+-		vectors, err = graphann.LoadFloat32Matrix(*inputFile, n, dim)
+-		if err != nil {
+-			log.Fatalf("Error reading the input file: %v", err)
+-		}
+-	}
+-
+-	// step 2: load graph. If not exists, generate the graph
+-
+-	graph = make([][]int, n)
+-	graphFileName := *graphFile
+-	if syntheticTest {
+-		graph = genRandomGraph(n, m)
+-		log.Print("Generated synthetic graph...")
+-	} else {
+-		if *graphFile == "" {
+-			// we will use the default name
+-			graphFileName = filepath.Join(workingDir, dataset+"_graph.npy")
+-		}
+-
+-		if _, err := os.Stat(graphFileName); os.IsNotExist(err) {
+-			// in this case we need to generate the graph
+-			log.Printf("Graph file %s does not exist. Generating the graph...\n", graphFileName)
+-			start := time.Now()
+-			graph = graphann.BuildGraph(n, dim, m, vectors, workingDir, dataset)
+-			end := time.Now()
+-			graphann.SaveGraphToFile(graphFileName, graph)
+-			log.Printf("Graph generation time: %v\n", end.Sub(start))
+-
+-			// we write the graph generation time to an auxiliary file
+-
+-			auxFileName := filepath.Join(workingDir, dataset+"_graph_aux.txt")
+-			auxFile, _ := os.Create(auxFileName)
+-			fmt.Fprintf(auxFile, "Dataset: %s\n", dataset)
+-			fmt.Fprintf(auxFile, "Graph generation time: %v\n", end.Sub(start))
+-		} else {
+-			log.Printf("Loading graph from file %s\n", graphFileName)
+-			graph, err = graphann.LoadIntMatrixFromFile(graphFileName, n, m)
+-			if err != nil {
+-				log.Fatalf("Error reading the graph file: %v", err)
+-			}
+-		}
+-	}
+-
+-	// step 3: load queries
+-
+-	queries = make([][]float32, q)
+-	if syntheticTest {
+-		queries = genRandomMatrix(q, dim)
+-		log.Print("Generated synthetic queries...")
+-	} else {
+-		if *queryFile == "" {
+-			log.Fatalf("No query file specified. Please specify the query file.")
+-		}
+-		log.Print("Loading queries from file: ", *queryFile)
+-		var err error
+-		queries, err = graphann.LoadFloat32Matrix(*queryFile, q, dim)
+-		if err != nil {
+-			log.Fatalf("Error reading the query file: %v", err)
+-		}
+-	}
+-
+-	// step 4: build PIR instace
+-
+-	queryEngine := PIRGraphInfo{
+-		N:              n,
+-		Dim:            dim,
+-		M:              m,
+-		graph:          graph,
+-		vectors:        vectors,
+-		skipPrep:       *benchmarking, // if benchmarking, we will skip PIR prep
+-		NonPrivateMode: nonPrivateMode,
+-
+-		// the following will be set during prep
+-		DBEntryByteNum: 0,
+-		DBTotalSize:    0,
+-		rawDB:          nil,
+-		PIR:            nil,
+-	}
+-
+-	frontend := graphann.GraphANNFrontend{
+-		Graph: &queryEngine,
+-	}
+-
+-	start := time.Now()
+-	frontend.Preprocess()
+-	end := time.Now()
+-	prepTime := end.Sub(start)
+-	log.Println("Preprocessing time: ", prepTime)
+-
+-	windowSize := queryEngine.PIR.SupportBatchNum / (uint64(*stepN) * uint64(*parallelN))
+-	//expectedMaintainenceTime := prepTime.Seconds() / float64(windowSize)
+-
+-	// we now make queries
+-
+-	start = time.Now()
+-	answers := make([][]int, q)
+-
+-	maintainenceTime := time.Duration(0)
+-	for i := 0; i < q; i++ {
+-		if i%100 == 0 {
+-			log.Printf("Processing query %d\n", i)
+-		}
+-		answers[i], _ = frontend.SearchKNN(queries[i], k, *stepN, *parallelN, *benchmarking)
+-
+-		if queryEngine.PIR.FinishedBatchNum+uint64(*stepN)*uint64(*parallelN)+10 >= queryEngine.PIR.SupportBatchNum {
+-			// in this case we need to re-run the preprocessing
+-			start := time.Now()
+-			queryEngine.PIR.Preprocessing()
+-			end := time.Now()
+-			maintainenceTime += end.Sub(start)
+-		}
+-	}
+-	end = time.Now()
+-	searchTime := end.Sub(start) - maintainenceTime
+-	avgTime := searchTime.Seconds() / float64(q)
+-	avgMaintainenceTime := maintainenceTime.Seconds() / float64(q)
+-	log.Println("Total Online time: ", searchTime)
+-	log.Println("Average search time: ", avgTime, " seconds per query")
+-	log.Println("Average maintainence time: ", avgMaintainenceTime, " seconds per query")
+-
+-	// some stats
+-	log.Println("Total query number: ", queryEngine.totalQueryNum)
+-	log.Println("Successful query number: ", queryEngine.succQueryNum)
+-	log.Println("Success rate: ", float32(queryEngine.succQueryNum)/float32(queryEngine.totalQueryNum))
+-
+-	if *outputFile == "" {
+-		// we use the default output file name
+-		*outputFile = filepath.Join(workingDir, dataset+"_output.txt")
+-	}
+-
+-	// write the answers to the output file
+-	log.Println("Writing answers to the output file: ", *outputFile)
+-
+-	file, err := os.Create(*outputFile)
+-	if err != nil {
+-		log.Printf("Error creating the output file: %v", err)
+-	} else {
+-		_ = graphann.SaveIntMatrixToFile(*outputFile, answers)
+-	}
+-	file.Close()
+-
+-	// finally we evaluate the recall
+-	recall := float32(-1.0) // if -1, it means we don't have ground truth
+-	if *gndFile != "" {
+-		log.Println("Evaluating recall...")
+-		gnd, err := graphann.LoadIntMatrixFromFile(*gndFile, q, k)
+-		if err != nil {
+-			log.Fatalf("Error reading the ground truth file: %v", err)
+-		}
+-		recall = graphann.ComputeRecall(gnd, answers, k)
+-		log.Println("Recall: ", recall)
+-	}
+-
+-	// we finally write the report
+-
+-	if *reportFile == "" {
+-		// use a default report file name
+-		reportFileName := filepath.Join(workingDir, dataset+"_report.txt")
+-		reportFile = &reportFileName
+-		log.Printf("Using the default report file name: %s\n", *reportFile)
+-	}
+-
+-	if *reportFile != "" {
+-
+-		log.Printf("Writing the report to the file: %s\n", *reportFile)
+-
+-		file, err := os.OpenFile(*reportFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+-		if err != nil {
+-			log.Printf("Error creating the report file: %v", err)
+-			return
+-		}
+-
+-		instance := queryEngine.PIR
+-		config := instance.Config()
+-		DBSize := config.DBSize * config.DBEntryByteNum // in bytes
+-		PrepTime := instance.PreprocessingTime()
+-		MainTimePerQ := PrepTime / float64(instance.SupportBatchNum) * float64(*stepN) * float64(*parallelN)
+-		Storage := instance.LocalStorageSize()
+-		OnlineComm := instance.CommCostPerBatchOnline()
+-		OfflineComm := instance.CommCostPerBatchOffline()
+-
+-		fmt.Fprintf(file, "-------------------------\n")
+-		fmt.Fprintf(file, "Private ANN Benchmarking w/ Go Frontend\n")
+-		fmt.Fprintf(file, "Settings:\n")
+-		fmt.Fprintf(file, "** Vector Num: %d\n", n)
+-		fmt.Fprintf(file, "** DB Size (MB): %f\n", float64(DBSize)/1024.0/1024.0)
+-		fmt.Fprintf(file, "** Top K: %d\n", k)
+-		fmt.Fprintf(file, "** Rounds: %d\n", *stepN)
+-		fmt.Fprintf(file, "** Parallel Exploration: %d\n", *parallelN)
+-		fmt.Fprintf(file, "** RTT (ms): %d\n", *rtt)
+-		fmt.Fprintf(file, "** Window Size: %d\n", windowSize)
+-		fmt.Fprintf(file, "\n")
+-		fmt.Fprintf(file, "Preprocessing Cost:\n")
+-		fmt.Fprintf(file, "** Storage (MB): %f\n", float64(Storage)/1024.0/1024.0)
+-		fmt.Fprintf(file, "** Preparation Time (s): %f\n", PrepTime)
+-		fmt.Fprintf(file, "** Offline Communication Cost Per Q (KB, amt.): %f\n", float64(OfflineComm)*float64(*stepN)*float64(*parallelN)/1024.0)
+-		fmt.Fprintf(file, "** Amortized Maintainence Time Per Q (s): %f\n", MainTimePerQ)
+-		fmt.Fprintf(file, "\n")
+-		fmt.Fprintf(file, "Online Cost:\n")
+-		fmt.Fprintf(file, "** Average Computation Time Per Query (s): %f\n", avgTime)
+-		fmt.Fprintf(file, "** Average Total Time Per Q (s): %f\n", avgTime+float64(*rtt)/1000.0*float64(*stepN))
+-		//fmt.Fprintf(file, "** Average Maintainence Time Per Q (s): %f\n", avgMaintainenceTime)
+-		fmt.Fprintf(file, "** Online Communication Per Q (KB): %f\n", float64(OnlineComm)*float64(*stepN)*float64(*parallelN)/1024.0)
+-		fmt.Fprintf(file, "\n")
+-		fmt.Fprintf(file, "Quality:\n")
+-		fmt.Fprintf(file, "** Recall: %f\n", recall)
+-		fmt.Fprintf(file, "-----------------------\n")
+-
+-	}
+-}
+-
+-// define a basic graph info struct that implements the GetGraphInfo interface
+-
+ type PIRGraphInfo struct {
+ 	N       int
+ 	Dim     int

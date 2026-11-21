@@ -1,0 +1,17 @@
+id,M,W,P,dataset
+S01,711,2208,88,sift1m_k100
+S02,2841,2208,22,sift1m_k100
+S03,18383,2336,17,sift10m_k100
+S04,159,2920,278,msmarco_tasb
+S05,89,4256,707,sift1m_k100
+S06,634,7296,270,msmarco_tasb
+S07,2551,7296,67,msmarco_tasb
+S08,10194,7584,8,msmarco_tasb
+S09,11338,9072,3,msmarco_tasb
+S10,80,14784,1066,msmarco_tasb
+S11,635,14784,133,msmarco_tasb
+S12,2559,14784,33,msmarco_tasb
+S13,14080,50560,18,sift100m_k100
+S14,2161,84672,7,sift10m_k100
+S15,639,120720,4,msmarco_tasb
+S16,181,157568,9,sift1m_k100

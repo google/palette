@@ -1,0 +1,37 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --frozen
+      - run: uv run ruff check src bench experiments native tests smoke
+      - run: python3 reproduce/fetch_artifacts.py --output-dir artifacts
+      - name: Check ReInsPIRe profile
+        run: |
+          mkdir -p .cache/reinspire
+          REINSPIRE_COMMIT=$(python3 -c 'from native.build import PINNED_SOURCES; print(PINNED_SOURCES["reinspire"]["revision"])')
+          git archive "$REINSPIRE_COMMIT" | tar -x -C .cache/reinspire
+          REINSPIRE_TEST_SOURCE=.cache/reinspire python3 native/e2e/reinspire/test_profile.py
+      - run: uv run pytest -q
+      - run: python3 reproduce/check.py

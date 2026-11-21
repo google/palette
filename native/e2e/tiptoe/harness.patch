@@ -1,0 +1,90 @@
+Tiptoe timing harness changes against ahenzinger/tiptoe@ba7cae43ab8686328897aabd3b7f861622d8ac8a
+(corpus.go.txt/protocol.go.txt become search/{corpus,protocol}/benchmark.go; *.go become cmd/timing):
+- fix underhood pseudo-version timestamp, retaining f053a81c6385 (go.mod/go.sum)
+- add fitted-corpus import and in-process serialized exchange driver
+- exclude URL stage
+- guard nil URL client in upstream cleanup for embeddings-only mode
+- verify every decrypted cluster score outside timer
+- time token/query phases and gob codecs separately; record the client hint and database sizes
+- time the server embedding answer and hint application (BenchmarkRecordEmbAnswer/BenchmarkRunApplyHint)
+- -online-cpu/-prep-threads/-prep-cpus: offline server work on preparation CPUs, every thread pinned to the online CPU before online timers
+- export v2: time client routing, PCA projection and score sorting outside the online round trip
+- add network server/client mode over upstream Coordinator/Server/Client Gob/TCP RPC
+
+diff --git a/go.mod b/go.mod
+index eb731d20ad74030c40a4d71900943f045ef25e95..0434f9639cdb6d9bfcb52217eed9f2edd7d7c6a9 100644
+--- a/go.mod
++++ b/go.mod
+@@ -3,7 +3,7 @@ module github.com/ahenzinger/tiptoe
+ go 1.19
+ 
+ require (
+-	github.com/ahenzinger/underhood v0.0.0-20230921190418-f053a81c6385
++	github.com/ahenzinger/underhood v0.0.0-20230922182337-f053a81c6385
+ 	github.com/fatih/color v1.15.0
+ 	github.com/henrycg/simplepir v0.0.0-20230920020624-026ee7bd6783
+ )
+diff --git a/go.sum b/go.sum
+index e90e0d635cd353f7fff39323d3a0391abc8c23a3..8f3e20711f85239764b4aaa2f2d9aa4f79b6ac2d 100644
+--- a/go.sum
++++ b/go.sum
+@@ -1,5 +1,5 @@
+-github.com/ahenzinger/underhood v0.0.0-20230921190418-2a9868bb7ae0 h1:cV2zEc8MCxRGrSW3lUiFqIeoZTftTMrsGLY0kukm3xQ=
+-github.com/ahenzinger/underhood v0.0.0-20230921190418-2a9868bb7ae0/go.mod h1:CpTs7RM0by3wQbHqw100CZnl4z1cTAtvYr0H1qEj3H8=
++github.com/ahenzinger/underhood v0.0.0-20230922182337-f053a81c6385 h1:7nf+HKpy56MoKmsCy0qYhCiWEZsRNt0mLJPfadoWd9g=
++github.com/ahenzinger/underhood v0.0.0-20230922182337-f053a81c6385/go.mod h1:NEjUXxfqiXkMwVN8elZwQ8fbBf0iwWoOzQhhpeVlSvE=
+ github.com/fatih/color v1.15.0 h1:kOqh6YHBtK8aywxGerMG2Eq3H6Qgoqeo13Bk2Mv/nBs=
+ github.com/fatih/color v1.15.0/go.mod h1:0h5ZqXfHYED7Bhv2ZJamyIOUej9KtShiJESRwBDUSsw=
+ github.com/henrycg/simplepir v0.0.0-20230920020624-026ee7bd6783 h1:EkkT+ti4GCxPiqntQ9ahXxqXWmggdod6TXgZbxg6X/w=
+diff --git a/search/protocol/client.go b/search/protocol/client.go
+index e679fad7b9b47e3b3ca62297c498eaf82877036b..f2634ebf0d7feec79aa8ea6b3ff5d69f1ea6bbef 100644
+--- a/search/protocol/client.go
++++ b/search/protocol/client.go
+@@ -67,8 +67,8 @@ func NewClient(useCoordinator bool) *Client {
+ }
+ 
+ func (c *Client) Free() {
+-  c.urlClient.Free()
+-  c.embClient.Free()
++  if c.urlClient != nil { c.urlClient.Free() }
++  if c.embClient != nil { c.embClient.Free() }
+ }
+ 
+ func (c *Client) NumDocs() uint64 {
+diff --git a/search/protocol/coordinator.go b/search/protocol/coordinator.go
+index c842d0011024b4d5b7fe5c0d45c408b5b0d65c0a..397afb0613d7d63b816df13add6bcb49381fda19 100644
+--- a/search/protocol/coordinator.go
++++ b/search/protocol/coordinator.go
+@@ -90,7 +90,9 @@ func (c *Coordinator) ApplyHint(ct *underhood.HintQuery, out *UnderhoodAnswer) e
+     if c.embHintServer == nil {
+       c.preprocessEmbHint()
+     }
+-    out.EmbAnswer = *c.embHintServer.HintAnswer(ct)
++    BenchmarkRunApplyHint(func() {
++      out.EmbAnswer = *c.embHintServer.HintAnswer(ct)
++    })
+ 
+     if c.hint.ServeUrls {
+       toDrop := int(c.hint.EmbeddingsHint.Info.Params.N - c.hint.UrlsHint.Info.Params.N)
+diff --git a/search/protocol/server.go b/search/protocol/server.go
+index 437a19f271e1e7f64614396ea3505c4c171b047c..15c91a4f8f9ae1f371b4f49212730226a2791ed3 100644
+--- a/search/protocol/server.go
++++ b/search/protocol/server.go
+@@ -3,6 +3,7 @@ package protocol
+ import (
+   "fmt"
+   "net/rpc"
++  "time"
+ )
+ 
+ import (
+@@ -109,7 +110,9 @@ func (s *Server) GetHint(request bool, hint *TiptoeHint) error {
+ 
+ func (s *Server) GetEmbeddingsAnswer(query *pir.Query[matrix.Elem64],
+                                      ans *pir.Answer[matrix.Elem64]) error {
++  benchmarkStart := time.Now()
+   *ans = *s.embeddingsServer.Answer(query)
++  BenchmarkRecordEmbAnswer(time.Since(benchmarkStart))
+   return nil
+ }
+ 

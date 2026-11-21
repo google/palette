@@ -1,0 +1,69 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "palette"
+version = "0.2.0"
+description = "Palette quantization and colored cell routing for private retrieval"
+readme = "README.md"
+requires-python = ">=3.11, <3.14"
+dependencies = [
+    "datasets",
+    "sentence-transformers",
+    "numpy",
+    "scipy",
+    "torch",
+    "ir-measures>=0.3.7",
+    "matplotlib",
+]
+
+[project.scripts]
+palette = "palette.cli:main"
+
+[project.optional-dependencies]
+# Pinned faiss and scikit-learn for Tiptoe/Pacmann index fitting (experiments.artifact_accuracy.fit).
+# faiss-cpu 1.9.0.post1 is C++ faiss 1.9.0 with cp313 wheels.
+fit = [
+    "faiss-cpu==1.9.0.post1",
+    "scikit-learn==1.5.2",
+]
+# GPU k-means (faiss-gpu-cu12 1.9.0 has no cp313 wheel). Install instead of `fit`'s faiss-cpu.
+fit-gpu = [
+    "faiss-gpu-cu12==1.9.0.0; python_version < '3.13'",
+    "scikit-learn==1.5.2",
+]
+
+[tool.uv]
+required-version = ">=0.13.9"
+constraint-dependencies = [
+    "scikit-learn==1.5.2",
+    "aiohttp>=3.14.4",
+    "certifi>=2026.10.18",
+    "filelock>=4.2.1",
+    "pillow>=13.0.0",
+    "setuptools>=84.1.0",
+]
+conflicts = [
+    [{ extra = "fit" }, { extra = "fit-gpu" }],
+    [{ group = "dev" }, { extra = "fit-gpu" }],
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.5",
+    "faiss-cpu==1.9.0.post1",
+    "scikit-learn==1.5.2",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/palette", "src/palette2"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests", "smoke"]
+markers = ["real_host_activity: sample the real host load in reservation tests"]
+
+[tool.ruff]
+extend-exclude = ["native/vendor"]

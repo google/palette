@@ -1,0 +1,26 @@
+\nextgroupplot[xmin=0.139509409632,xmax=117.901488754,enlarge x limits=false,title={$\clientbudget=1$ MiB},xlabel={Communication (MiB/query)},ylabel={MRR@100 (\%)},legend to name=storyregimelegend,legend columns=2]
+\addplot[sys palette] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/story_regime_comm_0_palette.csv};
+\addlegendentry{\systemname{}}
+\addplot[sys palette2] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/story_regime_comm_0_palette2.csv};
+\addlegendentry{\systemnametwo{}}
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[xmin=0.139509409632,xmax=117.901488754,enlarge x limits=false,title={$\clientbudget=2$ MiB},xlabel={Communication (MiB/query)}]
+\addplot[sys palette] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/story_regime_comm_1_palette.csv};
+\addplot[sys palette2] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/story_regime_comm_1_palette2.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[xmin=0.139509409632,xmax=117.901488754,enlarge x limits=false,title={$\clientbudget=4$ MiB},xlabel={Communication (MiB/query)}]
+\addplot[sys palette] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/story_regime_comm_2_palette.csv};
+\addplot[sys palette2] table[col sep=comma,x=comm_mib,y=accuracy] {data/current/story_regime_comm_2_palette2.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[xmin=48.3529868124,xmax=1224.61607728,enlarge x limits=false,title={},xlabel={WAN latency (ms)},ylabel={MRR@100 (\%)}]
+\addplot[sys palette] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/story_regime_wan_0_palette.csv};
+\addplot[sys palette2] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/story_regime_wan_0_palette2.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[xmin=48.3529868124,xmax=1224.61607728,enlarge x limits=false,title={},xlabel={WAN latency (ms)}]
+\addplot[sys palette] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/story_regime_wan_1_palette.csv};
+\addplot[sys palette2] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/story_regime_wan_1_palette2.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);
+\nextgroupplot[xmin=48.3529868124,xmax=1224.61607728,enlarge x limits=false,title={},xlabel={WAN latency (ms)}]
+\addplot[sys palette] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/story_regime_wan_2_palette.csv};
+\addplot[sys palette2] table[col sep=comma,x=wan_ms,y=accuracy] {data/current/story_regime_wan_2_palette2.csv};
+\draw[better arrow] (rel axis cs:0.93,0.10) -- node[better label] {better} (rel axis cs:0.75,0.34);

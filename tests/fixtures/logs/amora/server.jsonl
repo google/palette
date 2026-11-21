@@ -1,0 +1,5 @@
+{"type":"setup","server_setup_seconds":1.25,"database_bytes":524288,"online_threads":1,"clusters":2,"subgroups":4,"k_max":96,"l_nbr":64,"m_nbr":512}
+{"type":"ready","listen":"127.0.0.1:50091"}
+{"type":"query","query_index":0,"warmup":true,"request_decode_seconds":0.0001,"server_seconds":0.004,"response_encode_seconds":5e-05,"server_residence_ms":4.5,"online_rounds":11}
+{"type":"query","query_index":1,"warmup":false,"request_decode_seconds":0.0001,"server_seconds":0.005,"response_encode_seconds":5e-05,"server_residence_ms":5.5,"online_rounds":11}
+{"type":"query","query_index":2,"warmup":false,"request_decode_seconds":0.0001,"server_seconds":0.006,"response_encode_seconds":5e-05,"server_residence_ms":6.5,"online_rounds":11}

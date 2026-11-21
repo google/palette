@@ -1,0 +1,24 @@
+\begin{tabular}{llrrrrr}
+\toprule
+System & Configuration & \shortstack{R@10\\(\%)} & \shortstack{Comm.\\(MiB)} & \shortstack{State\\(MiB)} & \shortstack{Comp.\\(ms)} & \shortstack{WAN\\(ms)} \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{SIFT1M}} \\
+\systemname{} & $(8, 128, 2)$ & 90.73 & 1.31 & 8.00 & 16.8 & 77.8 \\
+\systemnametwo{} & $(1, 64, 4, 2)$ & 90.34 & 1.33 & 1.00 & 17.1 & 128.2 \\
+Amora & $(5, 2, 2)$ & 91.00 & 1.75 & 91.58 & 26.9 & 591.5 \\
+Pacmann & $(20, 3)$ & 92.68 & 28.62 & 213.04 & 45.1 & 1,062.6 \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{SIFT10M}} \\
+\systemname{} & $(64, 128, 2)$ & 91.37 & 5.47 & 64.00 & 82.7 & 178.6 \\
+\systemnametwo{} & $(2, 64, 8, 2)$ & 90.19 & 5.28 & 2.00 & 66.4 & 210.7 \\
+Amora & $(7, 2, 2)$ & 91.35 & 8.12 & 286.64 & 277.3 & 1,095.4 \\
+Pacmann & $(24, 3)$ & 90.33 & 87.42 & 778.88 & 186.7 & 1,421.2 \\
+\midrule
+\multicolumn{7}{@{}l}{\textit{SIFT100M}} \\
+\systemname{} & $(128, 128, 4)$ & 91.12 & 23.56 & 128.00 & 336.3 & 584.0 \\
+\systemnametwo{} & $(16, 128, 4, 2)$ & 90.27 & 22.77 & 16.00 & 305.4 & 596.5 \\
+Amora & $(15, 2, 2)$ & 90.06 & 62.73 & 1,057.96 & 6,546.7 & 8,622.9 \\
+Pacmann & $(40, 3)$ & 90.35 & 387.98 & 2,997.45 & 1,097.9 & 3,211.4 \\
+Carousel$^{*}$ & --- & 97.85 & 47.00 & 0 & 3,770.3 & 4,214.6 \\
+\bottomrule
+\end{tabular}

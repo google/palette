@@ -1,0 +1,260 @@
+package main
+
+import (
+	"encoding/json"
+	"math/rand"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"example.com/private-search/graphann"
+	"example.com/private-search/pianopir"
+)
+
+func validationFixture() *checkedGraph {
+	g := &checkedGraph{PIRGraphInfo: &PIRGraphInfo{N: 8, Dim: 2, M: 4}}
+	g.vectors = make([][]float32, 8)
+	g.graph = make([][]int, 8)
+	for i := 0; i < 8; i++ {
+		g.vectors[i] = []float32{float32(i + 1), 2}
+		g.graph[i] = []int{1, 2, 3, 4}
+	}
+	// Two partitions, two requests per partition: duplicate 0 consumes quota;
+	// document 2 is dropped, while document 4 is returned correctly.
+	ids := []int{0, 0, 2, 4}
+	v := make([]graphann.Vertex, len(ids))
+	for i, id := range ids {
+		v[i] = graphann.Vertex{Id: id, Vector: append([]float32(nil), g.vectors[id]...), Neighbors: append([]int(nil), g.graph[id]...)}
+	}
+	v[2].Vector = make([]float32, 2)
+	v[2].Neighbors = make([]int, 4)
+	g.trace = []transcript{{ids, v}}
+	return g
+}
+
+func TestVerifyCompleteRecordsAndQuotaDuplicates(t *testing.T) {
+	valid, quota, miss := validationFixture().verify()
+	if valid != 3 || quota != 1 || miss != 0 {
+		t.Fatalf("counts %d %d %d", valid, quota, miss)
+	}
+}
+
+func TestVerifyAccountsForNativePIRFailure(t *testing.T) {
+	g := validationFixture()
+	g.trace[0].vertices[3].Vector = make([]float32, 2)
+	g.trace[0].vertices[3].Neighbors = make([]int, 4)
+	valid, quota, miss := g.verify()
+	if valid != 2 || quota != 1 || miss != 1 {
+		t.Fatalf("counts %d %d %d", valid, quota, miss)
+	}
+}
+
+func TestSplitQueryReconcilesRoundsAndTraversal(t *testing.T) {
+	// Two rounds; the second triggers 5ns of inline maintenance (excluded from
+	// the roundtrip). Client PIR time contains query generation and server time.
+	rounds := []round{
+		{WallNS: 100, ServerNS: 30, ClientNS: 80, ClientQueryNS: 20},
+		{WallNS: 120, ServerNS: 40, MaintenanceNS: 5, ClientNS: 90, ClientQueryNS: 25},
+	}
+	s := splitQuery(rounds, 7, 300)
+	if s.ServerNS != 70 || s.MaintenanceNS != 5 || s.ClientQueryNS != 45 || s.ClientRecoverNS != 55 || s.BatchNS != 45 || s.TraversalNS != 78 {
+		t.Fatalf("split %+v", s)
+	}
+	if s.ServerNS+s.ClientQueryNS+s.ClientRecoverNS+s.BatchNS+s.TraversalNS+7 != 300 {
+		t.Fatal("split does not reconcile")
+	}
+}
+
+func TestVerifyRejectsCorruptedNonzeroRecord(t *testing.T) {
+	g := validationFixture()
+	g.trace[0].vertices[0].Vector[0] += 1
+	defer func() {
+		if recover() == nil {
+			t.Fatal("corrupted record accepted")
+		}
+	}()
+	g.verify()
+}
+
+func TestProjectCenteredMatchesAdapterTransform(t *testing.T) {
+	// (q - mean) C with q = (1, 2), mean = (0.5, 1), C = [[2, 0, 1], [0, 4, 1]].
+	out := make([]float64, 3)
+	projectCentered([]float32{1, 2}, []float32{0.5, 1}, []float32{2, 0, 1, 0, 4, 1}, out)
+	if out[0] != 1 || out[1] != 4 || out[2] != 1.5 {
+		t.Fatalf("projected %v", out)
+	}
+	if e, ok := projectionMatches(out, []float32{1, 4, 1.5}); !ok || e != 0 {
+		t.Fatalf("exact match %g %v", e, ok)
+	}
+	if _, ok := projectionMatches(out, []float32{1, 4.01, 1.5}); ok {
+		t.Fatal("accepted a real mismatch")
+	}
+}
+
+type queryOutcome struct {
+	top100                []int
+	verified              int
+	dropped               int
+	pirMisses             int
+	pirErrors             uint64
+	observedUploadBytes   uint64
+	observedDownloadBytes uint64
+	clientCalls           uint64
+	clientLocalAnswers    uint64
+	trace                 []transcript
+}
+
+func runSyntheticQueries(t *testing.T, n, d, m, steps, parallel int, vectors, queries [][]float32, graph [][]int, perCall, streamDB bool, conn net.Conn) []queryOutcome {
+	t.Helper()
+	var curNet roundNetStats
+	var exchange func(*pianopir.SimpleBatchPianoPIR, []pianopir.PreparedSubQuery) error
+	provider := &checkedGraph{PIRGraphInfo: &PIRGraphInfo{N: n, Dim: d, M: m, vectors: vectors, graph: graph}}
+	if conn != nil {
+		provider.curRoundNet = &curNet
+		exchange = makeRoundExchange(conn, &curNet)
+	}
+	pianopir.BenchmarkCounters = pianopir.BenchmarkStats{PerCallRPC: perCall, RoundExchange: exchange}
+	rand.Seed(0)
+	if conn != nil && streamDB {
+		preprocessFromStream(provider.PIRGraphInfo, conn)
+	} else {
+		provider.Preprocess()
+	}
+	rand.Seed(0)
+	starts, err := provider.GetStartVertex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frontend := graphann.GraphANNFrontend{Graph: provider, StartVertices: starts}
+	outcomes := make([]queryOutcome, len(queries))
+	for i, q := range queries {
+		provider.trace, provider.rounds, provider.bookkeepingNS = nil, nil, 0
+		pianopir.BenchmarkCounters = pianopir.BenchmarkStats{PerCallRPC: perCall, RoundExchange: exchange}
+		ranks, _ := frontend.SearchKNN(q, 20, steps, parallel, false)
+		stats := pianopir.BenchmarkCounters
+		verified, dropped, pirMisses := provider.verify()
+		if conn != nil {
+			for _, r := range provider.rounds {
+				if r.Net == nil || r.Net.SendStartNS <= 0 || r.Net.SendEndNS < r.Net.SendStartNS || r.Net.RecvStartNS < r.Net.SendStartNS || r.Net.RecvEndNS < r.Net.RecvStartNS {
+					t.Fatalf("invalid client round net timestamps: %+v", r.Net)
+				}
+			}
+		}
+		outcomes[i] = queryOutcome{
+			top100:                ranks,
+			verified:              verified,
+			dropped:               dropped,
+			pirMisses:             pirMisses,
+			pirErrors:             stats.QueryErrors,
+			observedUploadBytes:   stats.UploadBytes,
+			observedDownloadBytes: stats.DownloadBytes,
+			clientCalls:           stats.ClientCalls,
+			clientLocalAnswers:    stats.ClientLocalAnswers,
+			trace:                 append([]transcript(nil), provider.trace...),
+		}
+	}
+	return outcomes
+}
+
+func TestValidateDimension(t *testing.T) {
+	for _, d := range []int{8, 64, 128, 192, 256} {
+		if err := validateDimension(d, 32); err != nil {
+			t.Fatalf("d=%d rejected: %v", d, err)
+		}
+	}
+	// 130 leaves an 81-word entry (xorSlices drops a word); 129 is not word-aligned.
+	for _, d := range []int{0, -8, 4, 129, 130, 196} {
+		if validateDimension(d, 32) == nil {
+			t.Fatalf("d=%d accepted", d)
+		}
+	}
+	if validateDimension(8, 8) != nil {
+		t.Fatal("d=8, m=8 (the synthetic TCP fixture) rejected")
+	}
+}
+
+func TestPerRoundBatchingMatchesPerCallRPCInProcessAndTCP(t *testing.T) {
+	const n, d, m, steps, parallel = 128, 8, 8, 5, 2
+	rng := rand.New(rand.NewSource(42))
+	vectors := make([][]float32, n)
+	graph := make([][]int, n)
+	for i := 0; i < n; i++ {
+		vectors[i] = make([]float32, d)
+		for j := 0; j < d; j++ {
+			vectors[i][j] = rng.Float32()*2 - 1
+		}
+		graph[i] = make([]int, m)
+		for j := 0; j < m; j++ {
+			// Include clustered and repeated neighbors to exercise both partition drops and localCache hits.
+			if j < 2 {
+				graph[i][j] = (i + 1) % n
+			} else {
+				graph[i][j] = (i*3 + j) % n
+			}
+		}
+	}
+	queries := make([][]float32, 4)
+	for i := range queries {
+		queries[i] = make([]float32, d)
+		for j := 0; j < d; j++ {
+			queries[i][j] = rng.Float32()*2 - 1
+		}
+	}
+
+	perCallRef := runSyntheticQueries(t, n, d, m, steps, parallel, vectors, queries, graph, true, false, nil)
+	batchedGot := runSyntheticQueries(t, n, d, m, steps, parallel, vectors, queries, graph, false, false, nil)
+	if !reflect.DeepEqual(perCallRef, batchedGot) {
+		t.Fatalf("in-process per-round batching diverged from -per-call-rpc:\ngot:  %+v\nwant: %+v", batchedGot, perCallRef)
+	}
+
+	tmp := t.TempDir()
+	for _, tc := range []struct {
+		name       string
+		perCallRPC bool
+		streamDB   bool
+	}{
+		{name: "tcp_batched", perCallRPC: false, streamDB: false},
+		{name: "tcp_per_call", perCallRPC: true, streamDB: false},
+		{name: "tcp_stream_db", perCallRPC: false, streamDB: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srvLog := filepath.Join(tmp, tc.name+"_server.jsonl")
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				serveLoadedGraph(n, d, m, steps, parallel, 1, len(queries)-1, vectors, graph, "127.0.0.1:0", srvLog, tc.perCallRPC, tc.streamDB)
+			}()
+
+			// Wait for server ready record in srvLog.
+			var listenAddr string
+			for listenAddr == "" {
+				data, err := os.ReadFile(srvLog)
+				if err == nil {
+					for _, line := range strings.Split(string(data), "\n") {
+						var rec map[string]any
+						if line != "" && json.Unmarshal([]byte(line), &rec) == nil && rec["kind"] == "ready" {
+							listenAddr, _ = rec["listen"].(string)
+						}
+					}
+				}
+			}
+
+			conn, err := net.Dial("tcp", listenAddr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			setNoDelay(conn)
+			tcpOutcomes := runSyntheticQueries(t, n, d, m, steps, parallel, vectors, queries, graph, tc.perCallRPC, tc.streamDB, conn)
+			conn.Close()
+			<-done
+			if !reflect.DeepEqual(perCallRef, tcpOutcomes) {
+				t.Fatalf("%s diverged from -per-call-rpc reference:\ngot:  %+v\nwant: %+v", tc.name, tcpOutcomes, perCallRef)
+			}
+			pianopir.BenchmarkCounters = pianopir.BenchmarkStats{}
+		})
+	}
+}

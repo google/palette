@@ -1,0 +1,278 @@
+Amora harness changes against meander-wqh/Amora@491f5ade135dcfb0f3d67a262f1e4d13f49b90b6
+(native/e2e/amora/build.sh applies it with git apply):
+- PrivateHNSWServerV2: the four PIR answer methods are virtual so the client-side RemoteServer forwards each round over TCP
+- PrivateHNSWServerV2::buildMetadataOnly: client metadata, config and PIR params without building the PIR databases
+- fixed-shape schedule: every NbrPIR round sends all maxCandidatesPerRound subgroup queries (already cached ones are re-queried, their answers ignored), so tiny indexes keep 1 + 2 * fixedSearchIterations rounds
+- the per-query secret pool is sized exactly for the fixed schedule (centroidEntryK + iterations * maxClustersPerRound EmbPIR, iterations * maxCandidatesPerRound NbrPIR) so Hint*s / A*s stay offline and no unused secrets are computed
+- each visited cluster contributes up to max(maxResultsPerCluster, k) rows to the result heap (upstream's 20 targets k=10); candidate expansion (topCand) is unchanged
+- dummy subgroup picks use a per-query std::mt19937 (seed 0x5EED) instead of the process-global rand()
+- the result heap holds distinct nodes (upstream re-inserts entry-cluster rows that were pushed to results without being marked visited when they reappear as neighbors)
+
+diff --git a/include/private_hnsw_v2.h b/include/private_hnsw_v2.h
+index dc4838d..9e50edc 100644
+--- a/include/private_hnsw_v2.h
++++ b/include/private_hnsw_v2.h
+@@ -13,6 +13,7 @@
+ #include <memory>
+ #include <chrono>
+ #include <cmath>
++#include <random>
+ 
+ namespace hnsw {
+ 
+@@ -187,9 +188,13 @@ struct PrivateSearchStatsV2 {
+ class PrivateHNSWServerV2 {
+ public:
+     PrivateHNSWServerV2() = default;
++    virtual ~PrivateHNSWServerV2() = default;
+ 
+     void build(HNSWQuantizedIndex& index);
+ 
++    // Client-side state only: metadata, config and PIR params without the PIR databases.
++    void buildMetadataOnly(HNSWQuantizedIndex& index) { metadataOnly_ = true; build(index); }
++
+     std::shared_ptr<EmbMatrix> setupEmbeddingPIR(
+         const std::shared_ptr<EmbMatrix>& sharedMatrix
+     );
+@@ -208,14 +213,14 @@ public:
+         const std::shared_ptr<NbrMatrix>& cachedHint
+     );
+ 
+-    EmbAnswerMsg answerEmbeddingPIR(const EmbQueryMsg& query) const;
++    virtual EmbAnswerMsg answerEmbeddingPIR(const EmbQueryMsg& query) const;
+ 
+-    NbrAnswerMsg answerNeighborPIR(const NbrQueryMsg& query) const;
++    virtual NbrAnswerMsg answerNeighborPIR(const NbrQueryMsg& query) const;
+ 
+-    std::shared_ptr<EmbMatrix> batchAnswerEmbeddingPIR(
++    virtual std::shared_ptr<EmbMatrix> batchAnswerEmbeddingPIR(
+         const std::shared_ptr<EmbMatrix>& queryMatrix) const;
+ 
+-    std::shared_ptr<NbrMatrix> batchAnswerNeighborPIR(
++    virtual std::shared_ptr<NbrMatrix> batchAnswerNeighborPIR(
+         const std::shared_ptr<NbrMatrix>& queryMatrix) const;
+ 
+     const PrivateHNSWConfigV2& getConfig() const { return config_; }
+@@ -242,6 +247,7 @@ private:
+     NbrPIRServer nbrPirServer_;
+ 
+     bool isReady_ = false;
++    bool metadataOnly_ = false;
+ };
+ 
+ class PrivateHNSWClientV2 {
+@@ -387,6 +393,8 @@ private:
+     };
+     std::unordered_map<int, ClusterCiphertext> clusterCiphertextCache_;
+ 
++    std::mt19937 dummyRng_;
++
+     mutable int totalRowsDecrypted_ = 0;
+     mutable int totalRowsSkipped_ = 0;
+ 
+diff --git a/src/private_hnsw_v2.cpp b/src/private_hnsw_v2.cpp
+index cc333fb..00ae794 100644
+--- a/src/private_hnsw_v2.cpp
++++ b/src/private_hnsw_v2.cpp
+@@ -189,10 +189,10 @@ void PrivateHNSWServerV2::build(HNSWQuantizedIndex& index) {
+     simplepir::EmbeddingPIRConfig embConfig(d, numClusters, metadata_.maxClusterSize);
+     embPirParams_.init(embConfig, config_.embeddingLogQ, config_.lweN);
+ 
+-    embDatabase_ = EmbDatabase(embConfig);
+-
+     bool signedQuant = !config_.isUnsigned;
+     std::cout << "  Quantization mode: " << (signedQuant ? "signed (int8)" : "unsigned (uint8)") << std::endl;
++    if (!metadataOnly_) {
++    embDatabase_ = EmbDatabase(embConfig);
+     for (int c = 0; c < numClusters; ++c) {
+         int csStart = metadata_.clusterOffset[c];
+         int csEnd = metadata_.clusterOffset[c + 1];
+@@ -204,6 +204,7 @@ void PrivateHNSWServerV2::build(HNSWQuantizedIndex& index) {
+     }
+     embDatabase_.finalize();
+     std::cout << "  Embedding PIR database built." << std::endl;
++    }
+ 
+     if (metadata_.hasSubgrouping) {
+         config_.maxSGPerCluster = (metadata_.maxClusterSize + config_.targetSubgroupSize - 1) / config_.targetSubgroupSize;
+@@ -411,10 +412,10 @@ void PrivateHNSWServerV2::buildSubgroupNeighborPIRDatabase(const HNSWQuantizedIn
+               << " × numParts=" << numParts << ") × totalCols" << std::endl;
+ 
+     simplepir::NeighborPIRConfig nbrConfig(totalCols_nb, maxSubgroupSize, M0, numParts);
+-    nbrDatabase_ = NbrDatabase(nbrConfig);
+-
+     uint32_t partMask = (1u << partBits) - 1;
+ 
++    if (!metadataOnly_) {
++    nbrDatabase_ = NbrDatabase(nbrConfig);
+     #pragma omp parallel for schedule(dynamic)
+     for (int c = 0; c < C; ++c) {
+         int csStart = metadata_.clusterOffset[c];
+@@ -457,6 +458,7 @@ void PrivateHNSWServerV2::buildSubgroupNeighborPIRDatabase(const HNSWQuantizedIn
+             }
+         }
+     }
++    }
+ 
+     config_.useSubgroupNeighborPIR = true;
+     config_.totalSubgroups = totalCols_nb;
+@@ -596,24 +598,15 @@ void PrivateHNSWClientV2::clearCache() {
+ }
+ 
+ int PrivateHNSWClientV2::estimatePoolSize(int ef) const {
+-    int baseEstimate = std::min(ef + 5, metadata_.numClusters * 3 / 10);
+-
+-    if (queryCount_ > 0 && avgEmbPoolUsage_ > 0) {
+-        int historyBased = static_cast<int>(avgEmbPoolUsage_ * 1.2);
+-        return std::max(baseEstimate, historyBased);
+-    }
+-
+-    return baseEstimate;
++    (void)ef;
++    return std::max(1, config_.centroidEntryK) + config_.fixedSearchIterations * config_.maxClustersPerRound;
+ }
+ 
+ void PrivateHNSWClientV2::precomputeSecretPool(int poolSize) {
+     auto start = std::chrono::high_resolution_clock::now();
+ 
+     int embPoolSize = poolSize;
+-    int nbrPoolSize = poolSize;
+-    if (queryCount_ > 0 && avgNbrPoolUsage_ > 0) {
+-        nbrPoolSize = std::max(nbrPoolSize, static_cast<int>(avgNbrPoolUsage_ * 1.2));
+-    }
++    int nbrPoolSize = config_.fixedSearchIterations * config_.maxCandidatesPerRound;
+ 
+     uint64_t embQueryDim = embPirParams_.config.queryDim();
+     uint64_t embLogQ = embPirParams_.pirParams.Logq;
+@@ -1059,6 +1052,7 @@ std::vector<std::pair<int, int64_t>> PrivateHNSWClientV2::searchWithStats(
+ ) {
+     clearCache();
+     clearSubgroupCiphertextCache();
++    dummyRng_.seed(0x5EED);
+ 
+     auto precomputeStart = std::chrono::high_resolution_clock::now();
+     int estimatedClusters = estimatePoolSize(ef);
+@@ -1114,8 +1108,10 @@ std::vector<std::pair<int, int64_t>> PrivateHNSWClientV2::searchWithStats(
+     MinHeap candidates;
+     std::priority_queue<Candidate> results;
+     std::vector<bool> visited(metadata_.numNodes, false);
++    std::vector<bool> inResults(metadata_.numNodes, false);
+ 
+     const int maxClusters = metadata_.numClusters / 5;
++    const int maxClusterRes = std::max(config_.maxResultsPerCluster, k);
+     const int topCand = config_.topCand;
+     int clustersQueried = 0;
+     int clustersSkipped = 0;
+@@ -1175,9 +1171,9 @@ std::vector<std::pair<int, int64_t>> PrivateHNSWClientV2::searchWithStats(
+             if (dist == INT64_MAX) continue;
+             clusterBest.push_back({dist, newId});
+         }
+-        if ((int)clusterBest.size() > config_.maxResultsPerCluster) {
+-            std::partial_sort(clusterBest.begin(), clusterBest.begin() + config_.maxResultsPerCluster, clusterBest.end());
+-            clusterBest.resize(config_.maxResultsPerCluster);
++        if ((int)clusterBest.size() > maxClusterRes) {
++            std::partial_sort(clusterBest.begin(), clusterBest.begin() + maxClusterRes, clusterBest.end());
++            clusterBest.resize(maxClusterRes);
+         }
+         int count = 0;
+         for (auto& [dist, newId] : clusterBest) {
+@@ -1185,7 +1181,7 @@ std::vector<std::pair<int, int64_t>> PrivateHNSWClientV2::searchWithStats(
+                 visited[newId] = true;
+                 candidates.push({dist, newId});
+             }
+-            results.push({dist, newId});
++            if (!inResults[newId]) { inResults[newId] = true; results.push({dist, newId}); }
+             stats.resultsFromCluster++;
+             if ((int)results.size() > ef) results.pop();
+             count++;
+@@ -1218,7 +1214,7 @@ std::vector<std::pair<int, int64_t>> PrivateHNSWClientV2::searchWithStats(
+     const int totalSubgroups = config_.numClusters * config_.maxSGPerCluster;
+ 
+     auto pickUncachedSubgroup = [&]() -> int {
+-        int start = rand() % totalSubgroups;
++        int start = static_cast<int>(dummyRng_() % static_cast<uint32_t>(totalSubgroups));
+         for (int i = 0; i < totalSubgroups; i++) {
+             int col = (start + i) % totalSubgroups;
+             if (!subgroupCiphertextCache_.count(col)) return col;
+@@ -1268,7 +1264,7 @@ std::vector<std::pair<int, int64_t>> PrivateHNSWClientV2::searchWithStats(
+                         stats.nodesVisited++;
+                         if ((int)results.size() < ef || d2 < results.top().first) {
+                             candidates.push({d2, nbrNewId});
+-                            results.push({d2, nbrNewId});
++                            if (!inResults[nbrNewId]) { inResults[nbrNewId] = true; results.push({d2, nbrNewId}); }
+                             stats.resultsFromNeighbor++;
+                             if ((int)results.size() > ef) results.pop();
+                         }
+@@ -1345,7 +1341,7 @@ std::vector<std::pair<int, int64_t>> PrivateHNSWClientV2::searchWithStats(
+                 stats.nodesVisited++;
+                 if ((int)results.size() < ef || d2 < results.top().first) {
+                     candidates.push({d2, nbrNewId});
+-                    results.push({d2, nbrNewId});
++                    if (!inResults[nbrNewId]) { inResults[nbrNewId] = true; results.push({d2, nbrNewId}); }
+                     stats.resultsFromNeighbor++;
+                     if ((int)results.size() > ef) results.pop();
+                 }
+@@ -1359,9 +1355,9 @@ std::vector<std::pair<int, int64_t>> PrivateHNSWClientV2::searchWithStats(
+                 if (d2 == INT64_MAX) continue;
+                 clusterBest.push_back({d2, newId});
+             }
+-            if ((int)clusterBest.size() > config_.maxResultsPerCluster) {
+-                std::partial_sort(clusterBest.begin(), clusterBest.begin() + config_.maxResultsPerCluster, clusterBest.end());
+-                clusterBest.resize(config_.maxResultsPerCluster);
++            if ((int)clusterBest.size() > maxClusterRes) {
++                std::partial_sort(clusterBest.begin(), clusterBest.begin() + maxClusterRes, clusterBest.end());
++                clusterBest.resize(maxClusterRes);
+             }
+             int count = 0;
+             for (auto& [d2, newId] : clusterBest) {
+@@ -1371,7 +1367,7 @@ std::vector<std::pair<int, int64_t>> PrivateHNSWClientV2::searchWithStats(
+                     candidates.push({d2, newId});
+                 }
+                 if ((int)results.size() < ef || d2 < results.top().first) {
+-                    results.push({d2, newId});
++                    if (!inResults[newId]) { inResults[newId] = true; results.push({d2, newId}); }
+                     stats.resultsFromCluster++;
+                     if ((int)results.size() > ef) results.pop();
+                 }
+@@ -1434,10 +1430,6 @@ void PrivateHNSWClientV2::querySubgroupCiphertext(
+     PrivateHNSWServerV2& server,
+     PrivateSearchStatsV2& stats
+ ) {
+-    if (subgroupCiphertextCache_.count(subgroupColumn)) {
+-        return;
+-    }
+-
+     int M0 = metadata_.maxNeighbors;
+     int maxSubgroupSize = config_.maxSubgroupSize;
+     int numParts = config_.numParts;
+@@ -1461,6 +1453,8 @@ void PrivateHNSWClientV2::querySubgroupCiphertext(
+     stats.nbrCommRounds += 1;
+     stats.totalPirTimeMs += std::chrono::duration<double, std::milli>(nbrServerEnd - nbrQueryGenStart).count();
+ 
++    if (subgroupCiphertextCache_.count(subgroupColumn)) return;
++
+     SubgroupCiphertextCache cache;
+     cache.answer = nbrAnswer.answer;
+     cache.Hs = ctx.Hs;
+@@ -1478,12 +1472,7 @@ void PrivateHNSWClientV2::batchQuerySubgroups(
+     PrivateHNSWServerV2& server,
+     PrivateSearchStatsV2& stats
+ ) {
+-    std::vector<int> toQuery;
+-    for (int col : subgroupColumns) {
+-        if (!subgroupCiphertextCache_.count(col)) {
+-            toQuery.push_back(col);
+-        }
+-    }
++    std::vector<int> toQuery(subgroupColumns.begin(), subgroupColumns.end());
+     if (toQuery.empty()) return;
+     if (config_.disableBatchPIR || toQuery.size() == 1) {
+         for (int col : toQuery) {
+@@ -1530,6 +1519,7 @@ void PrivateHNSWClientV2::batchQuerySubgroups(
+     const NbrElem* ansData = batchAns->data.data();
+     for (int j = 0; j < N; j++) {
+         int col = toQuery[j];
++        if (subgroupCiphertextCache_.count(col)) continue;
+         SubgroupCiphertextCache cache;
+         auto colAns = std::make_shared<NbrMatrix>(L, 1);
+         NbrElem* dst = colAns->data.data();

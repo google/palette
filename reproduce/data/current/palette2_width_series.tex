@@ -1,0 +1,7 @@
+\nextgroupplot[title={(b) Vary code width $\uparrow$},xlabel={Code width $B_2$ (bytes)},xtick={48,96,192},xticklabels={48,96,192},enlarge x limits=0.10]
+\addplot[palBlue,mark=*] table[col sep=comma,x=code_bytes,y=accuracy] {data/current/palette2_width_0.csv};
+\addlegendentry{$\candidatefactor_2=1$}
+\addplot[palGreen,mark=square*] table[col sep=comma,x=code_bytes,y=accuracy] {data/current/palette2_width_1.csv};
+\addlegendentry{$\candidatefactor_2=2$}
+\addplot[palOrange,mark=diamond*,mark size=1.75pt] table[col sep=comma,x=code_bytes,y=accuracy] {data/current/palette2_width_2.csv};
+\addlegendentry{$\candidatefactor_2=4$}
