@@ -8,7 +8,7 @@ information retrieval (PIR) to retrieve and rank candidates with low
 communication and a small client index. The server shares its index across
 clients and keeps no persistent per-client state.
 
-Paper: ePrint link forthcoming.
+Paper: [Cryptology ePrint Archive, Paper 2026/3178](https://eprint.iacr.org/2026/3178)
 
 [Measurements](https://github.com/google/palette/tree/artifacts) ·
 [ReInsPIRe backend](https://github.com/google/palette/tree/reinspire)
@@ -183,6 +183,18 @@ uv run pytest -q
 
 Tests use small fixtures; native cases skip when their required toolchains or
 binaries are absent. See [smoke checks](smoke/README.md) for setup diagnostics.
+
+## Citation
+
+```bibtex
+@misc{cryptoeprint:2026/3178,
+  author       = {Abdulrahman Diaa and Rasoul Akhavan Mahdavi and Sarvar Patel and Joon Young Seo and Kevin Yeo},
+  title        = {Palette: Scalable and Accurate Private Vector Search},
+  howpublished = {Cryptology {ePrint} Archive, Paper 2026/3178},
+  year         = {2026},
+  url          = {https://eprint.iacr.org/2026/3178},
+}
+```
 
 ## License
 
